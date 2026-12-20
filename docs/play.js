@@ -8,7 +8,7 @@ const TRAIL = 76;
 
 const G = {
   py: null, game: null, geo: null, st: null, hist: [], sel: -1, playing: false, timer: null,
-  pending: null, targeting: null, hoverTile: -1, practice: false, peek: -1, scored: true, ready: false,
+  pending: null, previewTile: -1, practice: false, peek: -1, scored: true, ready: false,
 };
 
 /* ------------------------------------------------------------------ boot */
@@ -74,7 +74,8 @@ function newGame() {
   }
   G.st = JSON.parse(G.game.new(seed));
   G.hist = [G.st.positions];
-  G.sel = -1; G.pending = null; G.targeting = null;
+  G.sel = -1; G.pending = null; G.previewTile = -1;
+  if (MENU.open) closeMenu(false);
   G.practice = $("practice").checked;
   G.scored = !G.practice;
   G.peek = G.practice ? G.game.peek() : -1;
@@ -105,7 +106,6 @@ function stop() { G.playing = false; clearTimeout(G.timer); $("btnPlay").textCon
 function submit(kind, arg) {
   if (!G.st || G.st.done) return;
   G.pending = { kind, arg };
-  G.targeting = null;
   if (!G.playing) tick(); else render();
 }
 
@@ -141,17 +141,7 @@ $("ovBtn").onclick = newGame;
 $("btnPlay").onclick = () => (G.playing ? stop() : play());
 $("btnStep").onclick = () => { stop(); tick(); };
 $("seed").oninput = () => { $("seed").dataset.auto = "0"; };
-$("btnAccuse").onclick = () => G.sel >= 0 && submit("accuse", G.sel);
-$("btnTrack").onclick = () => G.sel >= 0 && submit("track", G.sel);
-$("btnPush").onclick = () => toggleTarget("push");
-$("btnPull").onclick = () => toggleTarget("pull");
 $("practice").onchange = () => { if (G.st && !G.st.done) { $("practice").checked = G.practice; $("hint").textContent = "Practice mode applies from the next game."; } };
-
-function toggleTarget(mode) {
-  if (!G.st || !G.st.can.pulse) return;
-  G.targeting = G.targeting === mode ? null : mode;
-  render();
-}
 
 function cellFromEvent(e) {
   const c = $("arena"), r = c.getBoundingClientRect();
@@ -163,33 +153,87 @@ function tileOf([x, y]) {
   return gc * r + c;
 }
 
-$("arena").addEventListener("mousemove", (e) => {
-  if (!G.targeting) return;
-  const t = tileOf(cellFromEvent(e));
-  if (t !== G.hoverTile) { G.hoverTile = t; render(); }
-});
-$("arena").addEventListener("click", (e) => {
-  if (!G.st) return;
+/* ------------------------------------------------------------------ click menu: every action is chosen here */
+const MENU = { open: false, resume: false, tile: -1 };
+
+function openMenu(e) {
+  const st = G.st;
+  if (!st || st.done) return;
   const p = cellFromEvent(e);
-  if (G.targeting) { submit(G.targeting, tileOf(p)); return; }
-  // nearest dot within ~1 cell (easier on touch screens)
-  let best = -1, bd = 1.6;
-  G.st.positions.forEach(([x, y], s) => { const d = Math.hypot(x - p[0], y - p[1]); if (d < bd) { bd = d; best = s; } });
-  G.sel = best === G.sel ? -1 : best;
+  let dot = -1, bd = 1.6;  // nearest dot within ~1.5 cells (easier on touch screens)
+  st.positions.forEach(([x, y], s) => { const d = Math.hypot(x - p[0], y - p[1]); if (d < bd) { bd = d; dot = s; } });
+  if (dot >= 0) G.sel = dot;
+  const tile = tileOf(dot >= 0 ? st.positions[dot] : p);
+  MENU.tile = tile;
+  if (!MENU.open) MENU.resume = G.playing;
+  stop();
+  const R = G.geo.rules, cleared = dot >= 0 && st.cleared.includes(dot);
+  const pulseWhy = st.charges <= 0 ? "no charges left" : st.pulse_cd > 0 ? `cooldown ${st.pulse_cd}` : "";
+  const items = [];
+  if (dot >= 0) {
+    items.push({ head: `<span class="chip" style="background:${slotColor(dot)}"></span> Dot ${dot}${cleared ? " · cleared" : ""}` });
+    items.push({ label: `Accuse dot ${dot}`, cls: "danger", kind: "accuse", arg: dot,
+      why: cleared ? "already cleared" : st.guesses <= 0 ? "no guesses left" : "", note: `${st.guesses} guess left` });
+    if (R.track) items.push({ label: `Track dot ${dot}`, kind: "track", arg: dot,
+      why: st.tracked >= 0 ? "a track is running" : st.track_cd > 0 ? `cooldown ${st.track_cd}` : "", note: `${R.track_duration} ticks` });
+  } else {
+    items.push({ head: "Pulse this area" });
+  }
+  items.push({ label: "Push pulse here", kind: "push", arg: tile, why: pulseWhy, note: `${st.charges} left`, pulse: true });
+  if (R.pull) items.push({ label: "Pull pulse here", kind: "pull", arg: tile, why: pulseWhy, note: `${st.charges} left`, pulse: true });
+  items.push({ label: "Do nothing", kind: "close" });
+  const m = $("menu");
+  m.innerHTML = "";
+  items.forEach((it) => {
+    if (it.head) { const h = document.createElement("div"); h.className = "menu-head"; h.innerHTML = it.head; m.appendChild(h); return; }
+    const b = document.createElement("button");
+    b.className = "menu-item " + (it.cls || "");
+    b.disabled = !!it.why;
+    b.innerHTML = `<span>${it.label}</span><span class="menu-note">${it.why || it.note || ""}</span>`;
+    if (it.pulse) {
+      b.onmouseenter = () => { G.previewTile = tile; render(); };
+      b.onmouseleave = () => { G.previewTile = -1; render(); };
+    }
+    b.onclick = (ev) => { ev.stopPropagation(); choose(it.kind, it.arg); };
+    m.appendChild(b);
+  });
+  // place next to the click, kept inside the board
+  const wrap = $("arena").parentElement.getBoundingClientRect();
+  m.hidden = false;
+  const mw = m.offsetWidth, mh = m.offsetHeight;
+  let x = e.clientX - wrap.left + 14, y = e.clientY - wrap.top + 14;
+  if (x + mw > wrap.width - 4) x = e.clientX - wrap.left - mw - 14;
+  if (y + mh > wrap.height - 4) y = Math.max(4, wrap.height - mh - 4);
+  m.style.left = Math.max(4, x) + "px"; m.style.top = Math.max(4, y) + "px";
+  MENU.open = true;
+  G.previewTile = dot < 0 ? tile : -1;
   render();
+}
+
+function closeMenu(resume) {
+  if (!MENU.open) return;
+  $("menu").hidden = true;
+  MENU.open = false;
+  G.previewTile = -1;
+  if (resume && MENU.resume) play();
+  render();
+}
+
+function choose(kind, arg) {
+  const resume = MENU.resume;
+  MENU.resume = false;
+  closeMenu(false);
+  if (kind !== "close") submit(kind, arg);  // paused -> the tick happens now
+  if (resume && G.st && !G.st.done) play();
+}
+
+$("arena").addEventListener("click", (e) => { e.stopPropagation(); openMenu(e); });
+document.addEventListener("click", (e) => {  // click outside closes the menu (a toolbar button handles play itself)
+  if (MENU.open && !$("menu").contains(e.target)) closeMenu(!e.target.closest("button"));
 });
-document.addEventListener("keydown", (e) => {
+document.addEventListener("keydown", (e) => {  // the only keyboard shortcut
   if (e.target.tagName === "INPUT" || e.target.tagName === "SELECT") return;
-  const k = e.key.toLowerCase();
-  if (k === " ") { e.preventDefault(); $("btnPlay").click(); }
-  else if (k === "s" || k === "arrowright") $("btnStep").click();
-  else if (k === "a") $("btnAccuse").click();
-  else if (k === "t") $("btnTrack").click();
-  else if (k === "p") $("btnPush").click();
-  else if (k === "l") $("btnPull").click();
-  else if (k === "n") newGame();
-  else if (k === "escape") { G.targeting = null; render(); }
-  else if (/^[0-9]$/.test(k) && G.st && +k < G.st.positions.length) { G.sel = +k; render(); }
+  if (e.key === " ") { e.preventDefault(); if (MENU.open) closeMenu(false); $("btnPlay").click(); }
 });
 
 /* ------------------------------------------------------------------ drawing */
@@ -215,9 +259,9 @@ function render() {
     const mi = mission.indexOf(n);
     ctx.fillText(n + (mi >= 0 ? ` ${mi + 1}` : ""), x * cs + 5, y * cs + 4);
   });
-  // pulse targeting preview
-  if (G.targeting && G.hoverTile >= 0) {
-    const [px, py] = geo.pulse_centers[G.hoverTile], r = geo.pulse_radius;
+  // pulse area preview (while the click menu offers a pulse)
+  if (G.previewTile >= 0) {
+    const [px, py] = geo.pulse_centers[G.previewTile], r = geo.pulse_radius;
     ctx.fillStyle = css("--pulse"); ctx.globalAlpha = 0.12;
     ctx.fillRect((px - r) * cs, (py - r) * cs, (2 * r + 1) * cs, (2 * r + 1) * cs);
     ctx.globalAlpha = 1; ctx.strokeStyle = css("--pulse"); ctx.lineWidth = 2; ctx.setLineDash([6, 4]);
@@ -284,21 +328,11 @@ function renderPanel() {
   $("hCharge").textContent = st.charges;
   $("hPcd").textContent = st.pulse_cd;
   $("hTcd").textContent = st.tracked >= 0 ? "on" : st.track_cd;
-  const canSel = live && G.sel >= 0 && !st.cleared.includes(G.sel);
-  $("btnAccuse").disabled = !(canSel && st.can.accuse);
-  $("btnTrack").disabled = !(canSel && st.can.track);
-  $("btnPush").disabled = !(live && st.can.pulse);
-  $("btnPull").disabled = !(live && st.can.pulse && R.pull);
-  $("btnPush").classList.toggle("active", G.targeting === "push");
-  $("btnPull").classList.toggle("active", G.targeting === "pull");
-  $("btnAccuse").textContent = G.sel >= 0 ? `Accuse dot ${G.sel}` : "Accuse";
-  $("btnTrack").textContent = G.sel >= 0 ? `Track dot ${G.sel}` : "Track";
   $("selInfo").innerHTML = G.sel >= 0
     ? `<span class="chip" style="background:${slotColor(G.sel)}"></span> Dot ${G.sel}${st.cleared.includes(G.sel) ? " (cleared)" : ""} · trail = last ${TRAIL} ticks`
-    : "No dot selected. Click a dot or press 0–4.";
-  $("pending").textContent = G.targeting ? `Click a tile on the map to ${G.targeting} (Esc to cancel).`
-    : G.pending ? `Queued for next tick: ${G.pending.kind} ${G.pending.arg}` : "";
-  $("hint").textContent = G.practice && live ? "Practice game: the Hider is marked. Not counted in your score." : "Click a dot to select it. Actions happen on the next tick.";
+    : "Click a dot (or empty ground) to see what you can do.";
+  $("pending").textContent = G.pending ? `Queued for next tick: ${G.pending.kind} ${G.pending.arg}` : "";
+  $("hint").textContent = G.practice && live ? "Practice game: the Hider is marked. Not counted in your score." : "Click a dot or the ground: a menu shows every action. Space = play / pause.";
   const ol = $("events");
   ol.innerHTML = st.events.length ? "" : "<li class='muted'>nothing yet</li>";
   st.events.forEach((e) => {

@@ -25,6 +25,7 @@
   --slot-5: #e24d8b; --slot-6: #0aac23; --slot-7: #9887ef; --slot-8: #eb6263;
 }
 * { box-sizing: border-box; }
+[hidden] { display: none !important; }  /* .overlay / .menu set display, which would otherwise beat the hidden attribute */
 body { margin: 0; background: var(--bg); color: var(--text-primary);
   font: 14px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
 .muted { color: var(--text-secondary); }
@@ -76,3 +77,11 @@ canvas { width: 100%; height: auto; display: block; cursor: pointer; touch-actio
 .result-table td { padding: 2px 8px; border-bottom: 1px solid var(--grid); }
 .result-table td:first-child { color: var(--text-secondary); }
 .win { color: #008a17; } .loss { color: var(--danger); }
+
+.menu { position: absolute; z-index: 10; min-width: 230px; background: var(--surface-1); border: 1px solid var(--border);
+  border-radius: 10px; padding: 6px; box-shadow: 0 10px 28px rgba(0,0,0,.18); display: flex; flex-direction: column; gap: 4px; }
+.menu-head { display: flex; align-items: center; gap: 8px; font-weight: 600; padding: 4px 6px 6px; border-bottom: 1px solid var(--grid); }
+.menu-item { display: flex; justify-content: space-between; gap: 12px; text-align: left; border: 1px solid transparent; padding: 8px 10px; }
+.menu-item:hover:not(:disabled) { background: var(--surface-2); border-color: var(--border); }
+.menu-item.danger:not(:disabled) { color: var(--danger); font-weight: 600; border-color: transparent; }
+.menu-note { color: var(--text-secondary); font-size: 12px; font-weight: 400; }
