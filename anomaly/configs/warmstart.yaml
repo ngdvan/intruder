@@ -1,0 +1,5 @@
+# T1 warm start, mid-size BC (below spec default 200k ticks to fit memory comfortably).
+inherit: smoke.yaml
+warmstart:
+  bc_ticks: 100000
+  bc_epochs: 10

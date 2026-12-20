@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ANOMALY — find the intruder</title>
+<meta name="description" content="Play the Detector against a reinforcement-learning Hider: one of the dots has a secret mission. Find it before it escapes.">
+<link rel="stylesheet" href="play.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="brand">ANOMALY <span class="muted">· find the intruder</span></div>
+  <div class="spacer"></div>
+  <div class="score" id="score" title="Your record against the trained Hider (this browser only)"></div>
+</header>
+
+<main class="layout">
+  <section class="board">
+    <div class="toolbar">
+      <button id="btnNew" title="New game (N)">New game</button>
+      <button id="btnPlay" title="Play / pause (Space)" disabled>▶ Play</button>
+      <button id="btnStep" title="Advance one tick (S or →)" disabled>Step ▸</button>
+      <label class="field">Speed
+        <select id="speed">
+          <option value="0.5">0.5 ticks/s</option><option value="1">1 tick/s</option>
+          <option value="2" selected>2 ticks/s (real time)</option><option value="4">4 ticks/s</option>
+        </select>
+      </label>
+      <label class="field">Seed <input id="seed" type="number" min="0" step="1" style="width:7em"></label>
+      <label class="field small" title="Shows the Hider during play. The game is then not counted in your score.">
+        <input type="checkbox" id="practice"> Practice: show Hider</label>
+    </div>
+    <div class="canvas-wrap">
+      <canvas id="arena" width="960" height="720" aria-label="Game board"></canvas>
+      <div id="overlay" class="overlay">
+        <div class="overlay-card">
+          <h2 id="ovTitle">Loading…</h2>
+          <p id="ovText">Starting the Python runtime (first visit downloads ~10 MB).</p>
+          <button id="ovBtn" hidden>Start</button>
+        </div>
+      </div>
+    </div>
+    <p class="hint" id="hint">Click a dot to select it. Choose an action; it happens on the next tick.</p>
+  </section>
+
+  <aside class="side">
+    <div class="card hud">
+      <div class="stat"><span class="k">Tick</span><span class="v" id="hTick">–</span></div>
+      <div class="stat"><span class="k">Guesses</span><span class="v" id="hGuess">–</span></div>
+      <div class="stat"><span class="k">Pulses</span><span class="v" id="hCharge">–</span></div>
+      <div class="stat"><span class="k">Pulse CD</span><span class="v" id="hPcd">–</span></div>
+      <div class="stat"><span class="k">Track CD</span><span class="v" id="hTcd">–</span></div>
+    </div>
+
+    <div class="card">
+      <h3>Your move</h3>
+      <div class="sel" id="selInfo">No dot selected.</div>
+      <div class="actions">
+        <button id="btnAccuse" class="danger" disabled title="Accuse selected dot (A)">Accuse</button>
+        <button id="btnTrack" disabled title="Track selected dot for 10 ticks (T)">Track</button>
+      </div>
+      <div class="actions">
+        <button id="btnPush" disabled title="Push pulse: pick a tile (P)">Push pulse</button>
+        <button id="btnPull" disabled title="Pull pulse: pick a tile (L)">Pull pulse</button>
+      </div>
+      <div class="pending" id="pending"></div>
+    </div>
+
+    <div class="card">
+      <h3>Events</h3>
+      <ol id="events" class="events"></ol>
+    </div>
+
+    <details class="card rules" open>
+      <summary><h3>How to play</h3></summary>
+      <p>Five dots move around the map. Four are scripted crowd members. <b>One is the Hider</b>, a trained
+        reinforcement-learning agent with a secret mission: visit 3 of the 6 stations <b>A–F</b> in a secret order,
+        standing on each for 3 ticks. Then it must survive 15 more ticks to escape.</p>
+      <ul>
+        <li><b>Accuse</b> (1 guess): right = you win at once; wrong = that dot is cleared and your guess is gone.</li>
+        <li><b>Push / Pull pulse</b> (3 charges, 8-tick cooldown): every dot within 3 cells of the tile centre is shoved
+          away from it (push) or toward it (pull) for one tick. Crowd dots then flinch for a few ticks. A pulse also
+          knocks a dot off a station, so the Hider has to restart that station's 3-tick count.</li>
+        <li><b>Track</b> (25-tick cooldown): highlights one dot's path for 10 ticks.</li>
+        <li>You win if you catch the Hider, or if it hasn't escaped by tick 180 (a smaller win). You lose if it escapes.</li>
+      </ul>
+      <p class="muted">Keys: Space play/pause · S step · A accuse · T track · P push · L pull · Esc cancel · N new game.</p>
+    </details>
+
+    <div class="card muted small" id="about"></div>
+  </aside>
+</main>
+
+<script src="https://cdn.jsdelivr.net/pyodide/v0.26.4/full/pyodide.js"></script>
+<script src="play.js"></script>
+</body>
+</html>

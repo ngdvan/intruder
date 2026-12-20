@@ -1,0 +1,4 @@
+inherit: easy.yaml
+warmstart:
+  bc_ticks: 100000
+  bc_epochs: 10

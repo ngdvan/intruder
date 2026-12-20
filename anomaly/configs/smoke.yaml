@@ -1,0 +1,12 @@
+# Smoke budgets (CI-size). Inherits every rule from default.yaml.
+inherit: default.yaml
+train:
+  n_envs: 8
+  rollout_len: 128
+  minibatch: 256
+  snapshot_every_ticks: 8192
+  eval_every_ticks: 16384
+  eval_episodes: 40
+warmstart:
+  bc_ticks: 20000
+  bc_epochs: 3

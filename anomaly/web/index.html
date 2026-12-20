@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ANOMALY viewer</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="brand">ANOMALY <span class="muted">v0.2</span></div>
+  <nav class="tabs" role="tablist">
+    <button class="tab active" data-tab="replay" role="tab">Replay</button>
+    <button class="tab" data-tab="dash" role="tab">Training</button>
+    <button class="tab" data-tab="gates" role="tab">Gates</button>
+  </nav>
+  <div class="spacer"></div>
+  <label class="field">Run
+    <select id="runSel"></select>
+  </label>
+  <button id="btnRefresh" title="Reload run list">↻</button>
+  <label class="field filebtn">Open replay JSON…
+    <input type="file" id="fileIn" accept=".json" hidden>
+  </label>
+</header>
+
+<main>
+  <!-- ======================= REPLAY ======================= -->
+  <section id="tab-replay" class="panel">
+    <div class="replay-layout">
+      <div class="arena-col">
+        <div class="toolbar">
+          <select id="repSel" aria-label="Replay"></select>
+          <button id="btnBack" title="Step back (←)">◀︎</button>
+          <button id="btnPlay" title="Play/pause (space)">▶︎ Play</button>
+          <button id="btnFwd" title="Step forward (→)">▶︎|</button>
+          <label class="field small">Speed
+            <select id="speed"><option>1</option><option selected>4</option><option>8</option><option>16</option></select>
+            ticks/s ×2
+          </label>
+          <label class="field small"><input type="checkbox" id="showTrails"> all trails</label>
+          <label class="field small live-toggle"><input type="checkbox" id="showHider"> Show Hider</label>
+          <label class="field small live-toggle"><input type="checkbox" id="followLive"> Follow live training</label>
+        </div>
+        <div id="liveBanner" class="live-banner" hidden></div>
+        <input type="range" id="seek" min="0" max="0" value="0" aria-label="Seek">
+        <div class="canvas-wrap"><canvas id="arena" width="960" height="720"></canvas></div>
+        <p class="hint">Click a dot to inspect its public trail (last 76 ticks) and summary. Dots have fixed public colors and
+          slot numbers (≤ 8 dots). The Hider stays hidden unless you tick <b>Show Hider</b> or press <b>Reveal</b> at the end.</p>
+      </div>
+      <aside class="side">
+        <div class="card hud">
+          <div class="stat"><span class="k">Tick</span><span class="v" id="hudTick">0</span></div>
+          <div class="stat"><span class="k">Guesses</span><span class="v" id="hudGuess">3</span></div>
+          <div class="stat"><span class="k">Pulses</span><span class="v" id="hudCharge">3</span></div>
+          <div class="stat"><span class="k">Pulse CD</span><span class="v" id="hudCool">0</span></div>
+          <div class="stat" id="hudTrackWrap" hidden><span class="k">Track CD</span><span class="v" id="hudTrack">0</span></div>
+        </div>
+        <div class="card">
+          <h3>Episode</h3>
+          <div id="epMeta" class="meta"></div>
+          <button id="btnReveal" disabled>Reveal (after end)</button>
+          <div id="reveal" class="reveal" hidden></div>
+        </div>
+        <div class="card">
+          <h3>Selected dot</h3>
+          <div id="dotInfo" class="meta muted">none</div>
+        </div>
+        <div class="card">
+          <h3>Public events</h3>
+          <ol id="events" class="events"></ol>
+        </div>
+      </aside>
+    </div>
+  </section>
+
+  <!-- ======================= TRAINING ======================= -->
+  <section id="tab-dash" class="panel" hidden>
+    <div id="dashEmpty" class="muted">Select a training run (one with metrics.jsonl).</div>
+    <div id="dash" class="viz-root">
+      <div class="kpis" id="kpis"></div>
+      <div class="charts">
+        <figure class="chart-card"><figcaption>Current-vs-current outcomes per iteration</figcaption><div id="chOutcomes"></div></figure>
+        <figure class="chart-card"><figcaption>Policy entropy</figcaption><div id="chEntropy"></div></figure>
+        <figure class="chart-card"><figcaption>Value loss</figcaption><div id="chVloss"></div></figure>
+        <figure class="chart-card"><figcaption>Detector resource use per episode (current-vs-current)</figcaption><div id="chRes"></div></figure>
+      </div>
+      <h3>Evaluations (validation seeds 10000+)</h3>
+      <div class="table-wrap"><table id="evalTable"></table></div>
+    </div>
+  </section>
+
+  <!-- ======================= GATES ======================= -->
+  <section id="tab-gates" class="panel" hidden>
+    <div id="gatesBox" class="muted">Select a run with gates.json.</div>
+  </section>
+</main>
+
+<div id="tooltip" class="tooltip" hidden></div>
+<script src="app.js"></script>
+</body>
+</html>

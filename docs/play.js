@@ -1,0 +1,334 @@
+/* ANOMALY play page: human Detector vs trained RL Hider. The simulator runs in Pyodide (same Python rules as
+   training); the Hider network runs in NumPy from exported weights. */
+"use strict";
+
+const $ = (id) => document.getElementById(id);
+const css = (n) => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+const TRAIL = 76;
+
+const G = {
+  py: null, game: null, geo: null, st: null, hist: [], sel: -1, playing: false, timer: null,
+  pending: null, targeting: null, hoverTile: -1, practice: false, peek: -1, scored: true, ready: false,
+};
+
+/* ------------------------------------------------------------------ boot */
+async function boot() {
+  try {
+    say("Loading…", "Starting the Python runtime (first visit downloads ~10 MB).");
+    const py = await loadPyodide();
+    say("Loading…", "Loading NumPy…");
+    await py.loadPackage("numpy");
+    say("Loading…", "Loading the game and the trained Hider…");
+    const meta = await (await fetch("model/meta.json")).json();
+    py.FS.mkdirTree("/home/pyodide/anomaly_env");
+    for (const f of meta.files) {
+      const txt = await (await fetch("py/anomaly_env/" + f)).text();
+      py.FS.writeFile("/home/pyodide/anomaly_env/" + f, txt);
+    }
+    const cfgText = await (await fetch("model/config.json")).text();
+    const weights = new Uint8Array(await (await fetch("model/hider.npz")).arrayBuffer());
+    py.globals.set("cfg_text", cfgText);
+    py.globals.set("weights_js", weights);
+    await py.runPythonAsync(`
+import sys, json
+sys.path.insert(0, "/home/pyodide")
+from anomaly_env.webgame import Game
+game = Game(json.loads(cfg_text), weights_js.to_py().tobytes())
+`);
+    G.py = py;
+    G.game = py.globals.get("game");
+    G.geo = JSON.parse(G.game.geometry_json());
+    const c = $("arena");
+    G.cell = Math.floor(c.width / G.geo.width);
+    c.height = G.cell * G.geo.height;
+    $("about").innerHTML = `Hider: PPO + league self-play, ${meta.ticks.toLocaleString()} training ticks, ` +
+      `${meta.params.toLocaleString()} weights (NumPy port verified against PyTorch, max logit diff ${meta.verify_max_logit_diff.toExponential(1)}). ` +
+      `Simulator: the exact Python rules used in training, running in your browser via Pyodide. ` +
+      `<a href="https://github.com/ngdvan/intruder">Source</a>.`;
+    G.ready = true;
+    renderScore();
+    say("Ready", "One of these five dots is an agent on a secret mission. Find it before it escapes.", "Start game");
+    if (new URLSearchParams(location.search).has("autotest")) autotest();
+  } catch (e) {
+    console.error(e);
+    say("Could not start", "The Python runtime failed to load: " + e.message);
+  }
+}
+
+function say(title, text, btn) {
+  $("overlay").hidden = false;
+  $("ovTitle").textContent = title;
+  $("ovText").innerHTML = text;
+  $("ovBtn").hidden = !btn;
+  if (btn) $("ovBtn").textContent = btn;
+}
+
+/* ------------------------------------------------------------------ game flow */
+function newGame() {
+  if (!G.ready) return;
+  stop();
+  let seed = parseInt($("seed").value, 10);
+  if (!Number.isFinite(seed) || $("seed").dataset.auto !== "0") {
+    seed = Math.floor(Math.random() * 1e9);
+    $("seed").value = seed; $("seed").dataset.auto = "1";
+  }
+  G.st = JSON.parse(G.game.new(seed));
+  G.hist = [G.st.positions];
+  G.sel = -1; G.pending = null; G.targeting = null;
+  G.practice = $("practice").checked;
+  G.scored = !G.practice;
+  G.peek = G.practice ? G.game.peek() : -1;
+  $("overlay").hidden = true;
+  $("btnPlay").disabled = false; $("btnStep").disabled = false;
+  render();
+}
+
+function tick() {
+  if (!G.st || G.st.done) return;
+  const act = G.pending || { kind: "observe", arg: -1 };
+  G.pending = null;
+  G.st = JSON.parse(G.game.step(act.kind, act.arg));
+  G.hist.push(G.st.positions);
+  if (G.st.done) { stop(); finish(); }
+  render();
+}
+
+function play() {
+  if (!G.st || G.st.done) return;
+  G.playing = true; $("btnPlay").textContent = "❚❚ Pause";
+  const loop = () => { if (!G.playing) return; tick(); if (G.playing) G.timer = setTimeout(loop, 1000 / +$("speed").value); };
+  G.timer = setTimeout(loop, 1000 / +$("speed").value);
+}
+function stop() { G.playing = false; clearTimeout(G.timer); $("btnPlay").textContent = "▶ Play"; }
+
+/* queue an action for the next tick; when paused, take that tick right away */
+function submit(kind, arg) {
+  if (!G.st || G.st.done) return;
+  G.pending = { kind, arg };
+  G.targeting = null;
+  if (!G.playing) tick(); else render();
+}
+
+function finish() {
+  const r = G.st.reveal;
+  const win = r.outcome !== "EXTRACTED";
+  if (G.scored) {
+    const s = loadScore();
+    s[r.outcome] = (s[r.outcome] || 0) + 1;
+    try { localStorage.setItem("anomaly_score", JSON.stringify(s)); } catch (e) { /* storage unavailable */ }
+  }
+  renderScore();
+  const why = { DETECTED: "You caught the Hider!", EXTRACTED: "The Hider completed its mission and escaped.",
+    DEADLINE_MISSION_FAILED: "Time ran out before the Hider could escape." }[r.outcome];
+  const rows = [["Hider", `dot ${r.hider_slot}`], ["Mission", r.mission.join(" → ")], ["Stations done", `${r.progress}/3`],
+    ["Credited at ticks", r.credit_ticks.join(", ") || "—"], ["Ended", `tick ${r.tick}`]];
+  say(win ? "You win" : "You lose",
+    `<span class="${win ? "win" : "loss"}">${why}</span>` +
+    `<table class="result-table">${rows.map(([k, v]) => `<tr><td>${k}</td><td>${v}</td></tr>`).join("")}</table>` +
+    (G.scored ? "" : "<span class='muted'>Practice game: not counted.</span>"), "Play again");
+}
+
+function loadScore() { try { return JSON.parse(localStorage.getItem("anomaly_score") || "{}"); } catch (e) { return {}; } }
+function renderScore() {
+  const s = loadScore();
+  const w = (s.DETECTED || 0) + (s.DEADLINE_MISSION_FAILED || 0), l = s.EXTRACTED || 0;
+  $("score").textContent = w + l ? `You ${w} – ${l} Hider  (caught ${s.DETECTED || 0}, timed out ${s.DEADLINE_MISSION_FAILED || 0})` : "";
+}
+
+/* ------------------------------------------------------------------ input */
+$("btnNew").onclick = newGame;
+$("ovBtn").onclick = newGame;
+$("btnPlay").onclick = () => (G.playing ? stop() : play());
+$("btnStep").onclick = () => { stop(); tick(); };
+$("seed").oninput = () => { $("seed").dataset.auto = "0"; };
+$("btnAccuse").onclick = () => G.sel >= 0 && submit("accuse", G.sel);
+$("btnTrack").onclick = () => G.sel >= 0 && submit("track", G.sel);
+$("btnPush").onclick = () => toggleTarget("push");
+$("btnPull").onclick = () => toggleTarget("pull");
+$("practice").onchange = () => { if (G.st && !G.st.done) { $("practice").checked = G.practice; $("hint").textContent = "Practice mode applies from the next game."; } };
+
+function toggleTarget(mode) {
+  if (!G.st || !G.st.can.pulse) return;
+  G.targeting = G.targeting === mode ? null : mode;
+  render();
+}
+
+function cellFromEvent(e) {
+  const c = $("arena"), r = c.getBoundingClientRect();
+  return [Math.floor((e.clientX - r.left) * (c.width / r.width) / G.cell), Math.floor((e.clientY - r.top) * (c.height / r.height) / G.cell)];
+}
+function tileOf([x, y]) {
+  const [gc, gr] = G.geo.pulse_grid;
+  const c = Math.min(gc - 1, Math.max(0, Math.floor(x / 4))), r = Math.min(gr - 1, Math.max(0, Math.floor(y / 3)));
+  return gc * r + c;
+}
+
+$("arena").addEventListener("mousemove", (e) => {
+  if (!G.targeting) return;
+  const t = tileOf(cellFromEvent(e));
+  if (t !== G.hoverTile) { G.hoverTile = t; render(); }
+});
+$("arena").addEventListener("click", (e) => {
+  if (!G.st) return;
+  const p = cellFromEvent(e);
+  if (G.targeting) { submit(G.targeting, tileOf(p)); return; }
+  // nearest dot within ~1 cell (easier on touch screens)
+  let best = -1, bd = 1.6;
+  G.st.positions.forEach(([x, y], s) => { const d = Math.hypot(x - p[0], y - p[1]); if (d < bd) { bd = d; best = s; } });
+  G.sel = best === G.sel ? -1 : best;
+  render();
+});
+document.addEventListener("keydown", (e) => {
+  if (e.target.tagName === "INPUT" || e.target.tagName === "SELECT") return;
+  const k = e.key.toLowerCase();
+  if (k === " ") { e.preventDefault(); $("btnPlay").click(); }
+  else if (k === "s" || k === "arrowright") $("btnStep").click();
+  else if (k === "a") $("btnAccuse").click();
+  else if (k === "t") $("btnTrack").click();
+  else if (k === "p") $("btnPush").click();
+  else if (k === "l") $("btnPull").click();
+  else if (k === "n") newGame();
+  else if (k === "escape") { G.targeting = null; render(); }
+  else if (/^[0-9]$/.test(k) && G.st && +k < G.st.positions.length) { G.sel = +k; render(); }
+});
+
+/* ------------------------------------------------------------------ drawing */
+const slotColor = (s) => css(`--slot-${(s % 8) + 1}`);
+
+function render() {
+  const st = G.st, geo = G.geo;
+  if (!st) return;
+  const c = $("arena"), ctx = c.getContext("2d"), cs = G.cell, k = G.hist.length - 1;
+  const cleared = new Set(st.cleared);
+  ctx.fillStyle = css("--surface-1"); ctx.fillRect(0, 0, c.width, c.height);
+  ctx.strokeStyle = css("--grid"); ctx.lineWidth = 1;
+  for (let x = 0; x <= geo.width; x++) { ctx.beginPath(); ctx.moveTo(x * cs + .5, 0); ctx.lineTo(x * cs + .5, geo.height * cs); ctx.stroke(); }
+  for (let y = 0; y <= geo.height; y++) { ctx.beginPath(); ctx.moveTo(0, y * cs + .5); ctx.lineTo(geo.width * cs, y * cs + .5); ctx.stroke(); }
+  ctx.fillStyle = css("--wall");
+  geo.walls.forEach(([x, y]) => ctx.fillRect(x * cs, y * cs, cs, cs));
+  const reveal = st.done ? st.reveal : null;
+  const mission = reveal ? reveal.mission : [];
+  Object.entries(geo.stations).forEach(([n, [x, y]]) => {
+    ctx.strokeStyle = css("--station"); ctx.lineWidth = 3;
+    rr(ctx, x * cs + 3, y * cs + 3, cs - 6, cs - 6, 6); ctx.stroke();
+    ctx.fillStyle = css("--text-primary"); ctx.font = `600 ${cs * 0.32}px system-ui`; ctx.textAlign = "left"; ctx.textBaseline = "top";
+    const mi = mission.indexOf(n);
+    ctx.fillText(n + (mi >= 0 ? ` ${mi + 1}` : ""), x * cs + 5, y * cs + 4);
+  });
+  // pulse targeting preview
+  if (G.targeting && G.hoverTile >= 0) {
+    const [px, py] = geo.pulse_centers[G.hoverTile], r = geo.pulse_radius;
+    ctx.fillStyle = css("--pulse"); ctx.globalAlpha = 0.12;
+    ctx.fillRect((px - r) * cs, (py - r) * cs, (2 * r + 1) * cs, (2 * r + 1) * cs);
+    ctx.globalAlpha = 1; ctx.strokeStyle = css("--pulse"); ctx.lineWidth = 2; ctx.setLineDash([6, 4]);
+    ctx.strokeRect((px - r) * cs, (py - r) * cs, (2 * r + 1) * cs, (2 * r + 1) * cs); ctx.setLineDash([]);
+    ctx.beginPath(); ctx.arc((px + .5) * cs, (py + .5) * cs, 6, 0, 2 * Math.PI); ctx.fill();
+  }
+  // pulse rings for 4 ticks after each pulse
+  st.events.filter((e) => e.type === "pulse").forEach((p) => {
+    const age = k - p.t;
+    if (age < 1 || age > 4) return;
+    const [px, py] = geo.pulse_centers[p.center], r = geo.pulse_radius, pull = p.mode === "pull";
+    ctx.globalAlpha = 1 - (age - 1) / 4; ctx.strokeStyle = css("--pulse"); ctx.lineWidth = 3;
+    ctx.setLineDash(pull ? [2, 4] : [6, 4]);
+    ctx.strokeRect((px - r) * cs, (py - r) * cs, (2 * r + 1) * cs, (2 * r + 1) * cs); ctx.setLineDash([]);
+    ctx.beginPath(); ctx.arc((px + .5) * cs, (py + .5) * cs, pull ? cs * (4.2 - age * 0.9) : cs * (0.6 + age * 0.9), 0, 2 * Math.PI); ctx.stroke();
+    ctx.fillStyle = css("--pulse"); ctx.font = `700 ${cs * 0.3}px system-ui`; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+    ctx.fillText(pull ? "PULL" : "PUSH", (px + .5) * cs, (py + .5) * cs); ctx.globalAlpha = 1;
+  });
+  const trail = (slot, from, color, width, alpha, dash, path) => {
+    const pts = path || G.hist.slice(from).map((f) => f[slot]);
+    if (pts.length < 2) return;
+    ctx.globalAlpha = alpha; ctx.strokeStyle = color; ctx.lineWidth = width; ctx.lineJoin = "round"; ctx.setLineDash(dash || []);
+    ctx.beginPath();
+    pts.forEach(([x, y], i) => (i ? ctx.lineTo((x + .5) * cs, (y + .5) * cs) : ctx.moveTo((x + .5) * cs, (y + .5) * cs)));
+    ctx.stroke(); ctx.globalAlpha = 1; ctx.setLineDash([]);
+  };
+  const lastTrack = st.events.filter((e) => e.type === "track").pop();
+  const hiderSlot = reveal ? reveal.hider_slot : G.peek;
+  if (reveal) trail(reveal.hider_slot, 0, css("--text-primary"), 2, 0.75, [5, 4], reveal.path);
+  else if (G.peek >= 0) trail(G.peek, 0, css("--text-primary"), 2, 0.5, [5, 4]);
+  if (st.tracked >= 0 && lastTrack) trail(st.tracked, lastTrack.t, slotColor(st.tracked), 4, 0.9);
+  if (G.sel >= 0) trail(G.sel, Math.max(0, k - TRAIL), slotColor(G.sel), 2.5, 0.75);
+  st.positions.forEach(([x, y], s) => {
+    const cx = (x + .5) * cs, cy = (y + .5) * cs, r = cs * 0.34, cl = cleared.has(s);
+    ctx.beginPath(); ctx.arc(cx, cy, r, 0, 2 * Math.PI);
+    ctx.fillStyle = cl ? css("--dot-cleared") : slotColor(s); ctx.fill();
+    ctx.lineWidth = 2; ctx.strokeStyle = css("--surface-1"); ctx.stroke();
+    ctx.fillStyle = "#fff"; ctx.font = `700 ${cs * 0.32}px system-ui`; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+    if (!cl) ctx.fillText(String(s), cx, cy + 1);
+    else {
+      ctx.strokeStyle = css("--text-secondary"); ctx.lineWidth = 2; ctx.beginPath();
+      ctx.moveTo(cx - r * .6, cy - r * .6); ctx.lineTo(cx + r * .6, cy + r * .6); ctx.moveTo(cx + r * .6, cy - r * .6); ctx.lineTo(cx - r * .6, cy + r * .6); ctx.stroke();
+    }
+    if (st.tracked === s && lastTrack) {
+      ctx.strokeStyle = css("--text-primary"); ctx.lineWidth = 2; ctx.setLineDash([3, 3]);
+      ctx.strokeRect(cx - r - 6, cy - r - 6, 2 * r + 12, 2 * r + 12); ctx.setLineDash([]);
+      ctx.fillStyle = css("--text-primary"); ctx.font = `700 ${cs * 0.26}px system-ui`; ctx.textBaseline = "bottom";
+      ctx.fillText(`TRACK ${lastTrack.t + geo.rules.track_duration - k + 1}`, cx, cy - r - 8);
+    }
+    if (s === hiderSlot) {
+      ctx.strokeStyle = css("--text-primary"); ctx.lineWidth = 4; ctx.beginPath(); ctx.arc(cx, cy, r + 5, 0, 2 * Math.PI); ctx.stroke();
+      ctx.fillStyle = css("--text-primary"); ctx.beginPath(); ctx.arc(cx + r + 4, cy - r - 4, cs * 0.17, 0, 2 * Math.PI); ctx.fill();
+      ctx.fillStyle = css("--surface-1"); ctx.font = `800 ${cs * 0.22}px system-ui`; ctx.textBaseline = "middle"; ctx.fillText("H", cx + r + 4, cy - r - 3);
+    }
+    if (s === G.sel) { ctx.strokeStyle = css("--accent"); ctx.lineWidth = 2.5; ctx.beginPath(); ctx.arc(cx, cy, r + 9, 0, 2 * Math.PI); ctx.stroke(); }
+  });
+  renderPanel();
+}
+
+function renderPanel() {
+  const st = G.st, R = G.geo.rules, live = !st.done;
+  $("hTick").textContent = `${st.t}/${R.horizon}`;
+  $("hGuess").textContent = st.guesses;
+  $("hCharge").textContent = st.charges;
+  $("hPcd").textContent = st.pulse_cd;
+  $("hTcd").textContent = st.tracked >= 0 ? "on" : st.track_cd;
+  const canSel = live && G.sel >= 0 && !st.cleared.includes(G.sel);
+  $("btnAccuse").disabled = !(canSel && st.can.accuse);
+  $("btnTrack").disabled = !(canSel && st.can.track);
+  $("btnPush").disabled = !(live && st.can.pulse);
+  $("btnPull").disabled = !(live && st.can.pulse && R.pull);
+  $("btnPush").classList.toggle("active", G.targeting === "push");
+  $("btnPull").classList.toggle("active", G.targeting === "pull");
+  $("btnAccuse").textContent = G.sel >= 0 ? `Accuse dot ${G.sel}` : "Accuse";
+  $("btnTrack").textContent = G.sel >= 0 ? `Track dot ${G.sel}` : "Track";
+  $("selInfo").innerHTML = G.sel >= 0
+    ? `<span class="chip" style="background:${slotColor(G.sel)}"></span> Dot ${G.sel}${st.cleared.includes(G.sel) ? " (cleared)" : ""} · trail = last ${TRAIL} ticks`
+    : "No dot selected. Click a dot or press 0–4.";
+  $("pending").textContent = G.targeting ? `Click a tile on the map to ${G.targeting} (Esc to cancel).`
+    : G.pending ? `Queued for next tick: ${G.pending.kind} ${G.pending.arg}` : "";
+  $("hint").textContent = G.practice && live ? "Practice game: the Hider is marked. Not counted in your score." : "Click a dot to select it. Actions happen on the next tick.";
+  const ol = $("events");
+  ol.innerHTML = st.events.length ? "" : "<li class='muted'>nothing yet</li>";
+  st.events.forEach((e) => {
+    const li = document.createElement("li");
+    li.textContent = `t=${e.t}: ` + (e.type === "pulse" ? `${(e.mode || "push")} pulse at tile ${e.center}`
+      : e.type === "track" ? `tracking dot ${e.slot}` : e.type === "accuse_wrong" ? `accused dot ${e.slot}: wrong` : `accused dot ${e.slot}: CORRECT`);
+    ol.appendChild(li);
+  });
+}
+
+function rr(ctx, x, y, w, h, r) {
+  ctx.beginPath(); ctx.moveTo(x + r, y); ctx.arcTo(x + w, y, x + w, y + h, r); ctx.arcTo(x + w, y + h, x, y + h, r);
+  ctx.arcTo(x, y + h, x, y, r); ctx.arcTo(x, y, x + w, y, r); ctx.closePath();
+}
+
+/* ?autotest: play one game with random legal actions and report in the title (used by the local smoke test) */
+function autotest() {
+  $("seed").value = 12345; $("seed").dataset.auto = "0";
+  newGame();
+  G.scored = false;
+  let n = 0;
+  while (!G.st.done && n < 400) {
+    const st = G.st, r = Math.random();
+    if (st.can.pulse && r < 0.03) submit(r < 0.015 ? "push" : "pull", Math.floor(Math.random() * 36));
+    else if (st.can.track && r < 0.06) submit("track", Math.floor(Math.random() * 5));
+    else if (st.can.accuse && st.t > 100 && r < 0.08) submit("accuse", Math.floor(Math.random() * 5));
+    else tick();
+    n++;
+  }
+  document.title = `AUTOTEST ${G.st.done ? "OK" : "INCOMPLETE"} ${G.st.reveal ? G.st.reveal.outcome : ""} t=${G.st.t} events=${G.st.events.length}`;
+}
+
+boot();

@@ -1,0 +1,187 @@
+{
+ "baselines": {
+  "heuristic_detector": {
+   "force_tick": 150,
+   "min_tick": 30,
+   "pulse_min_tick": 20,
+   "tau": 1.5,
+   "w_distinct_visits": 1.0,
+   "w_low_dirchange": 0.8,
+   "w_low_stop": 0.6,
+   "w_path_length": 0.5,
+   "w_pulse_return": 1.0,
+   "w_straightness": 1.0
+  }
+ },
+ "detector": {
+  "guesses": 1,
+  "pulse_charges": 3,
+  "pulse_cooldown": 8,
+  "pulse_grid": [
+   6,
+   6
+  ],
+  "pulse_pull": true,
+  "pulse_radius_cheb": 3,
+  "track": {
+   "cooldown": 25,
+   "duration": 10,
+   "enabled": true
+  }
+ },
+ "mission": {
+  "dwell_required": 3,
+  "extraction_ticks": 15,
+  "length": 3
+ },
+ "model": {
+  "hider_nav": true
+ },
+ "npc": {
+  "archetype_sampling": "binomial",
+  "binomial_p": {
+   "follower": 0.25,
+   "visitor": 0.25,
+   "wanderer": 0.5
+  },
+  "counts": {
+   "follower": 1,
+   "visitor": 1,
+   "wanderer": 2
+  },
+  "dwell": [
+   2,
+   6
+  ],
+  "follow_keep_cheb": 2,
+  "follow_p": 0.75,
+  "follow_period": 8,
+  "follow_radius_euc": 5,
+  "nav_p": 0.8,
+  "pause_p": [
+   0.08,
+   0.25
+  ],
+  "persist_p": 0.7,
+  "startle_flee_p": 0.5,
+  "startle_len": [
+   1,
+   4
+  ],
+  "startle_retarget_p": 0.5,
+  "startle_retarget_radius_cheb": 4
+ },
+ "rewards": {
+  "detected": [
+   -1.0,
+   1.0
+  ],
+  "extracted": [
+   1.0,
+   -1.0
+  ],
+  "mission_failed": [
+   -0.5,
+   0.5
+  ],
+  "shaping": {
+   "enabled": false,
+   "kappa": 0.0
+  }
+ },
+ "train": {
+  "clip": 0.2,
+  "device": "cpu",
+  "ent_d_target": 0.01,
+  "ent_d_type": 0.003,
+  "ent_h": 0.01,
+  "epochs": 4,
+  "eval_episodes": 200,
+  "eval_every_ticks": 50000,
+  "gae_lambda": 0.95,
+  "gamma": 0.995,
+  "league_mix": [
+   0.6,
+   0.2,
+   0.2
+  ],
+  "lr_d": 0.0003,
+  "lr_final_frac": 0.1,
+  "lr_h": 0.0003,
+  "max_grad_norm": 0.5,
+  "minibatch": 512,
+  "mode": "league",
+  "n_envs": 32,
+  "pool_size": 20,
+  "rollout_len": 256,
+  "snapshot_every_ticks": 40000,
+  "target_kl": 0.02,
+  "vf_coef": 0.5
+ },
+ "version": 0.2,
+ "warmstart": {
+  "bc_batch": 512,
+  "bc_epochs": 4,
+  "bc_lr": 0.001,
+  "bc_sources": [
+   "mixed",
+   "bv0.3",
+   "bv0.6",
+   "bv1.0"
+  ],
+  "bc_ticks": 200000
+ },
+ "world": {
+  "height": 18,
+  "horizon": 180,
+  "n_dots": 5,
+  "obstacles": [
+   [
+    7,
+    8,
+    3,
+    8
+   ],
+   [
+    15,
+    16,
+    9,
+    14
+   ],
+   [
+    10,
+    13,
+    7,
+    7
+   ]
+  ],
+  "spawn_exclusion_cheb": 1,
+  "stations": {
+   "A": [
+    3,
+    3
+   ],
+   "B": [
+    20,
+    4
+   ],
+   "C": [
+    12,
+    14
+   ],
+   "D": [
+    3,
+    15
+   ],
+   "E": [
+    21,
+    15
+   ],
+   "F": [
+    12,
+    2
+   ]
+  },
+  "width": 24
+ }
+}

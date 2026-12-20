@@ -1,0 +1,3 @@
+inherit: ../default.yaml
+detector:
+  pulse_charges: 0

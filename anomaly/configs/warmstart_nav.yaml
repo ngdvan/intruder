@@ -1,0 +1,7 @@
+# T1 warm start, NAV variant (Hider consumes private shortest-path hint). Spec BC sources.
+inherit: smoke.yaml
+model:
+  hider_nav: true
+warmstart:
+  bc_ticks: 100000
+  bc_epochs: 10

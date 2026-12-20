@@ -1,0 +1,307 @@
+"""Command line entry point: python -m anomaly.cli <command> ..."""
+from __future__ import annotations
+
+import argparse
+import datetime as dt
+import functools
+import http.server
+import json
+import os
+import socketserver
+import sys
+
+from .config import PKG_ROOT, config_hash, load_config
+
+RUNS = os.path.join(PKG_ROOT, "runs")
+
+
+def _run_dir(name, prefix):
+    name = name or f"{prefix}_{dt.datetime.now().strftime('%Y%m%d_%H%M%S')}"
+    d = os.path.join(RUNS, name)
+    os.makedirs(d, exist_ok=True)
+    return d
+
+
+def _logger(run_dir):
+    path = os.path.join(run_dir, "console.log")
+
+    def log(msg):
+        print(msg, flush=True)
+        with open(path, "a", encoding="utf-8") as f:
+            f.write(msg + "\n")
+    return log
+
+
+def _dump(obj, path):
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump(obj, f, indent=2, default=lambda o: o.tolist() if hasattr(o, "tolist") else str(o))
+
+
+def _write_runs_index():
+    """web/ reads runs/index.json to list runs, replays and metrics."""
+    items = []
+    for name in sorted(os.listdir(RUNS)) if os.path.isdir(RUNS) else []:
+        d = os.path.join(RUNS, name)
+        if not os.path.isdir(d):
+            continue
+        rep = os.path.join(d, "replays", "index.json")
+        items.append({
+            "run": name,
+            "metrics": os.path.exists(os.path.join(d, "metrics.jsonl")),
+            "gates": os.path.exists(os.path.join(d, "gates.json")),
+            "eval": os.path.exists(os.path.join(d, "eval.json")),
+            "live": os.path.exists(os.path.join(d, "metrics.jsonl")) or os.path.exists(os.path.join(d, "live.json")),
+            "replays": json.load(open(rep, encoding="utf-8")) if os.path.exists(rep) else [],
+        })
+    os.makedirs(RUNS, exist_ok=True)
+    _dump(items, os.path.join(RUNS, "index.json"))
+
+
+def cmd_gates(a):
+    from .evaluation.gates import run_gates, save_gates
+    cfg = load_config(a.config)
+    rd = _run_dir(a.run, "gates")
+    log = _logger(rd)
+    only = set(a.only.split(",")) if a.only else None
+    res = run_gates(cfg, a.episodes, a.seed, a.probe_train, a.workers, only, log)
+    save_gates(res, rd)
+    log(f"gates -> {os.path.join(rd, 'gates.json')} all_pass={res['all_pass']} ({res['wall_time_s']}s)")
+    _write_runs_index()
+
+
+def cmd_evaluate(a):
+    from .evaluation.evaluate import evaluate, record_replays, summarize
+    from .evaluation.stats import fmt_ci
+    cfg = load_config(a.config)
+    recs = evaluate(cfg, a.hider, a.detector, range(a.seed, a.seed + a.episodes), a.workers,
+                    deterministic=a.mode == "deterministic")
+    s = summarize(recs)
+    s.update({"hider": a.hider, "detector": a.detector, "seed0": a.seed, "mode": a.mode,
+              "config_hash": config_hash(cfg)})
+    print(f"{a.hider} vs {a.detector} ({a.episodes} eps, {a.mode}): EXTRACTED {fmt_ci(s['P_extracted'])} | "
+          f"DETECTED {fmt_ci(s['P_detected'])} | FAILED {fmt_ci(s['P_mission_failed'])} | "
+          f"hider payoff {fmt_ci(s['payoff_hider'])} | acc/ep {s['accusations_per_ep']:.2f} "
+          f"pulses/ep {s['pulses_per_ep']:.2f}")
+    if a.run:
+        rd = _run_dir(a.run, "eval")
+        path = os.path.join(rd, "eval.json")
+        prev = json.load(open(path)) if os.path.exists(path) else []
+        prev.append(s)
+        _dump(prev, path)
+        if a.replays:
+            record_replays(cfg, a.hider, a.detector, range(a.seed, a.seed + a.replays), os.path.join(rd, "replays"),
+                           deterministic=a.mode == "deterministic")
+        _write_runs_index()
+    return s
+
+
+def cmd_replay(a):
+    from .evaluation.evaluate import record_replays
+    cfg = load_config(a.config)
+    rd = _run_dir(a.run, "replay")
+    recs = record_replays(cfg, a.hider, a.detector, range(a.seed, a.seed + a.episodes), os.path.join(rd, "replays"))
+    for r in recs:
+        print(r["seed"], r["outcome"], r["tick"])
+    _write_runs_index()
+
+
+def cmd_warmstart(a):
+    import torch
+    from .agents.bc import train_bc
+    cfg = load_config(a.config)
+    rd = _run_dir(a.run, "warmstart")
+    log = _logger(rd)
+    torch.set_num_threads(a.threads)
+    net, info = train_bc(cfg, a.seed, log)
+    path = os.path.join(rd, "checkpoints", "warmstart.pt")
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    import yaml
+    torch.save({"models": {"hider": net.state_dict()}, "resume": False, "bc": info,
+                "config_yaml": yaml.safe_dump(cfg)}, path)
+    _dump(info, os.path.join(rd, "bc.json"))
+    log(f"warm start hider -> {path}")
+    if a.eval_episodes:
+        from .evaluation.evaluate import evaluate, summarize
+        from .evaluation.stats import fmt_ci
+        out = {}
+        for det in ("passive", "heuristic"):
+            s = summarize(evaluate(cfg, path, det, range(10000, 10000 + a.eval_episodes), a.workers))
+            out[det] = s
+            log(f"BC hider vs {det}: EXTRACTED {fmt_ci(s['P_extracted'])} DETECTED {fmt_ci(s['P_detected'])}")
+        _dump(out, os.path.join(rd, "eval.json"))
+    _write_runs_index()
+
+
+def _make_eval_fn(cfg, episodes, workers, log):
+    from .evaluation.evaluate import evaluate, summarize
+
+    def fn(ckpt):
+        seeds = range(10000, 10000 + episodes)
+        out = {}
+        for h, d in [(ckpt, "passive"), (ckpt, "heuristic"), ("greedy", ckpt), ("mixed", ckpt),
+                     ("npc_clone", ckpt), (ckpt, ckpt)]:
+            key = f"{'H' if h == ckpt else h}_vs_{'D' if d == ckpt else d}"
+            s = summarize(evaluate(cfg, h, d, seeds, workers))
+            out[key] = {"extracted": s["P_extracted"], "detected": s["P_detected"],
+                        "failed": s["P_mission_failed"], "acc_per_ep": s["accusations_per_ep"],
+                        "pulses_per_ep": s["pulses_per_ep"], "pulls_per_ep": s["pulls_per_ep"],
+                        "tracks_per_ep": s["tracks_per_ep"]}
+            log(f"  eval {key:22s} ext {s['P_extracted'][0]:.3f} det {s['P_detected'][0]:.3f} "
+                f"acc/ep {s['accusations_per_ep']:.2f} pulses/ep {s['pulses_per_ep']:.2f} "
+                f"(pull {s['pulls_per_ep']:.2f}) tracks/ep {s['tracks_per_ep']:.2f}")
+        return out
+    return fn
+
+
+def cmd_train(a):
+    import torch
+    from .training.train import Trainer
+    cfg = load_config(a.config)
+    if a.steps > 50_000 and not a.i_chose_this_budget:
+        sys.exit("Budgets above the smoke budget (50k ticks) must be chosen by the operator: "
+                 "re-run with --i-chose-this-budget (spec §16.2).")
+    torch.set_num_threads(a.threads)
+    rd = _run_dir(a.run, "train")
+    log = _logger(rd)
+    tr = Trainer(cfg, a.seed, rd, mode=a.mode, init=a.init, log=log)
+    open(os.path.join(rd, "metrics.jsonl"), "a").close()
+    _write_runs_index()  # make the run visible to the live viewer immediately
+    eval_fn = _make_eval_fn(cfg, a.eval_episodes or cfg["train"]["eval_episodes"], a.workers, log)
+    final = tr.train(a.steps, eval_fn=eval_fn)
+    res = eval_fn(final)
+    _dump({"final": final, "ticks": tr.ticks, "eval": res}, os.path.join(rd, "final_eval.json"))
+    with open(os.path.join(rd, "metrics.jsonl"), "a", encoding="utf-8") as f:
+        f.write(json.dumps({"type": "eval", "iteration": tr.iteration, "ticks": tr.ticks, **res}) + "\n")
+    if a.replays:
+        from .evaluation.evaluate import record_replays
+        record_replays(cfg, final, final, range(10000, 10000 + a.replays), os.path.join(rd, "replays"))
+    _write_runs_index()
+
+
+def cmd_smoke(a):
+    """Tiny end-to-end: gates (small), warm start, short training, replays (spec test 19)."""
+    a.run = a.run or "smoke"
+    rd = _run_dir(a.run, "smoke")
+    from .evaluation.gates import run_gates, save_gates
+    cfg = load_config(a.config)
+    log = _logger(rd)
+    save_gates(run_gates(cfg, episodes=100, seed=10000, probe_train=300, workers=a.workers, log=log), rd)
+    a2 = argparse.Namespace(config=a.config, run=a.run, seed=11, threads=a.threads, eval_episodes=0,
+                            workers=a.workers)
+    cmd_warmstart(a2)
+    a3 = argparse.Namespace(config=a.config, run=a.run, seed=11, steps=a.steps, mode=None,
+                            init=os.path.join(rd, "checkpoints", "warmstart.pt"), threads=a.threads,
+                            eval_episodes=20, workers=a.workers, replays=3, i_chose_this_budget=False)
+    cmd_train(a3)
+
+
+def cmd_probe(a):
+    from .evaluation.evaluate import evaluate
+    from .evaluation.gates import PROBE_TRAIN_SEED0
+    from .evaluation.probe import run_probe
+    cfg = load_config(a.config)
+    tr = evaluate(cfg, a.hider, "passive", range(PROBE_TRAIN_SEED0, PROBE_TRAIN_SEED0 + a.train_episodes),
+                  a.workers, probe=True)
+    te = evaluate(cfg, a.hider, "passive", range(a.seed, a.seed + a.episodes), a.workers, probe=True)
+    res = run_probe(tr, te)
+    print(json.dumps({k: v for k, v in res.items() if k != "ks"}, indent=1))
+    print("top KS:", list(res["ks"].items())[:6])
+    return res
+
+
+def cmd_frontier(a):
+    from .evaluation.evaluate import evaluate, summarize
+    from .evaluation.gates import PROBE_TRAIN_SEED0
+    from .evaluation.probe import run_probe
+    cfg = load_config(a.config)
+    rd = _run_dir(a.run, "frontier")
+    log = _logger(rd)
+    pts = []
+    for i in range(11):
+        beta = round(i / 10, 1)
+        h = f"bv{beta}"
+        te = evaluate(cfg, h, "passive", range(a.seed, a.seed + a.episodes), a.workers, probe=True)
+        tr = evaluate(cfg, h, "passive", range(PROBE_TRAIN_SEED0, PROBE_TRAIN_SEED0 + a.train_episodes), a.workers,
+                      probe=True)
+        s = summarize(te)
+        pr = run_probe(tr, te, n_boot=200)
+        pts.append({"beta": beta, "success": s["P_extracted"], "auroc": pr["auroc"], "auroc_ci": pr["auroc_ci"]})
+        log(f"beta={beta}: success {s['P_extracted'][0]:.3f} auroc {pr['auroc']:.3f} {pr['auroc_ci']}")
+    _dump(pts, os.path.join(rd, "frontier.json"))
+    _write_runs_index()
+
+
+def cmd_serve(a):
+    _write_runs_index()
+    handler = functools.partial(http.server.SimpleHTTPRequestHandler, directory=PKG_ROOT)
+    with socketserver.ThreadingTCPServer(("127.0.0.1", a.port), handler) as srv:
+        print(f"Serving {PKG_ROOT} at http://127.0.0.1:{a.port}/web/  (Ctrl+C to stop)")
+        srv.serve_forever()
+
+
+def main(argv=None):
+    p = argparse.ArgumentParser(prog="anomaly")
+    sub = p.add_subparsers(dest="cmd", required=True)
+
+    def common(sp, episodes=1000, seed=10000):
+        sp.add_argument("--config", default="configs/default.yaml")
+        sp.add_argument("--episodes", type=int, default=episodes)
+        sp.add_argument("--seed", type=int, default=seed)
+        sp.add_argument("--workers", type=int, default=None)
+        sp.add_argument("--run", default=None)
+
+    sp = sub.add_parser("gates"); common(sp)
+    sp.add_argument("--probe-train", type=int, default=5000)
+    sp.add_argument("--only", default=None, help="comma list, e.g. G2,G3")
+    sp.set_defaults(fn=cmd_gates)
+
+    sp = sub.add_parser("evaluate"); common(sp, episodes=200)
+    sp.add_argument("--hider", required=True); sp.add_argument("--detector", required=True)
+    sp.add_argument("--mode", choices=["stochastic", "deterministic"], default="stochastic")
+    sp.add_argument("--replays", type=int, default=0)
+    sp.set_defaults(fn=cmd_evaluate)
+
+    sp = sub.add_parser("replay"); common(sp, episodes=5)
+    sp.add_argument("--hider", default="greedy"); sp.add_argument("--detector", default="heuristic")
+    sp.set_defaults(fn=cmd_replay)
+
+    sp = sub.add_parser("warmstart"); common(sp, seed=11)
+    sp.add_argument("--threads", type=int, default=4)
+    sp.add_argument("--eval-episodes", type=int, default=200)
+    sp.set_defaults(fn=cmd_warmstart)
+
+    sp = sub.add_parser("train"); common(sp, seed=11)
+    sp.add_argument("--steps", type=int, default=20000)
+    sp.add_argument("--mode", choices=["pure", "league"], default=None)
+    sp.add_argument("--init", default=None, help="checkpoint to initialize from (warm start or resume)")
+    sp.add_argument("--threads", type=int, default=4)
+    sp.add_argument("--eval-episodes", type=int, default=None)
+    sp.add_argument("--replays", type=int, default=5)
+    sp.add_argument("--i-chose-this-budget", action="store_true")
+    sp.set_defaults(fn=cmd_train)
+
+    sp = sub.add_parser("smoke"); common(sp, seed=11)
+    sp.set_defaults(config="configs/smoke.yaml")
+    sp.add_argument("--steps", type=int, default=20000)
+    sp.add_argument("--threads", type=int, default=4)
+    sp.set_defaults(fn=cmd_smoke)
+
+    sp = sub.add_parser("probe"); common(sp)
+    sp.add_argument("--hider", required=True)
+    sp.add_argument("--train-episodes", type=int, default=5000)
+    sp.set_defaults(fn=cmd_probe)
+
+    sp = sub.add_parser("frontier"); common(sp, episodes=1000)
+    sp.add_argument("--train-episodes", type=int, default=2000)
+    sp.set_defaults(fn=cmd_frontier)
+
+    sp = sub.add_parser("serve")
+    sp.add_argument("--port", type=int, default=8000)
+    sp.set_defaults(fn=cmd_serve)
+
+    a = p.parse_args(argv)
+    a.fn(a)
+
+
+if __name__ == "__main__":
+    main()

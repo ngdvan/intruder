@@ -1,0 +1,8 @@
+# T1 league training, NAV variant, full default rollout sizes (32 envs x 256 ticks).
+inherit: default.yaml
+model:
+  hider_nav: true
+train:
+  snapshot_every_ticks: 40000   # 80k default would give only 2 snapshots in a 200k run
+  eval_every_ticks: 50000
+  eval_episodes: 100

@@ -1,0 +1,6 @@
+# DIAGNOSTIC (not a spec track): BC on near-deterministic navigators only.
+inherit: smoke.yaml
+warmstart:
+  bc_ticks: 100000
+  bc_epochs: 10
+  bc_sources: [greedy, bv1.0]

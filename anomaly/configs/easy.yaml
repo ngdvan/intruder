@@ -1,0 +1,29 @@
+# EASY curriculum stage (rules variant, NOT the spec v0.2 benchmark).
+# 5 dots (1 Hider + 4 NPCs), 1 guess (chance 1/5), extra Detector tools: pull pulses and tracking.
+inherit: default.yaml
+world:
+  n_dots: 5
+npc:
+  # binomial, not fixed counts: with only 4 NPCs a fixed multiset makes the Hider's surroundings differ from an
+  # NPC's (e.g. a follower-like Hider always has exactly one fellow follower) -> G1 failed at AUROC 0.573 (log.md).
+  archetype_sampling: binomial
+  binomial_p: {wanderer: 0.5, visitor: 0.25, follower: 0.25}
+  counts: {wanderer: 2, visitor: 1, follower: 1}   # used only for npc_clone archetype shares
+detector:
+  guesses: 1               # 3 guesses of 5 dots would give random guessing ~60%
+  pulse_charges: 3
+  pulse_cooldown: 8
+  pulse_pull: true         # each pulse is push (flee) or pull (approach), shared charges + cooldown
+  track:
+    enabled: true
+    duration: 10           # tracked path shown for 10 ticks
+    cooldown: 25           # ticks from track start until the next track (<= 40% of time under tracking)
+baselines:
+  heuristic_detector:
+    tau: 1.5               # max possible z-score among 5 dots is (n-1)/sqrt(n) = 1.79
+model:
+  hider_nav: true
+train:
+  snapshot_every_ticks: 40000
+  eval_every_ticks: 50000
+  eval_episodes: 200

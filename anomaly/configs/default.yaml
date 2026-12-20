@@ -1,0 +1,86 @@
+# ANOMALY v0.2 benchmark rules (spec §16.1). Frozen once gates G1-G5 pass.
+version: 0.2
+world:
+  width: 24
+  height: 18
+  horizon: 180
+  obstacles: [[7, 8, 3, 8], [15, 16, 9, 14], [10, 13, 7, 7]]   # x0,x1,y0,y1 inclusive
+  stations: {A: [3, 3], B: [20, 4], C: [12, 14], D: [3, 15], E: [21, 15], F: [12, 2]}
+  spawn_exclusion_cheb: 1
+  n_dots: 30
+mission:
+  length: 3
+  dwell_required: 3
+  extraction_ticks: 15
+npc:
+  archetype_sampling: fixed_counts
+  counts: {wanderer: 14, visitor: 9, follower: 6}
+  binomial_p: {wanderer: 0.5, visitor: 0.3, follower: 0.2}
+  pause_p: [0.08, 0.25]
+  persist_p: 0.70
+  nav_p: 0.80
+  dwell: [2, 6]
+  follow_p: 0.75
+  follow_period: 8
+  follow_radius_euc: 5
+  follow_keep_cheb: 2
+  startle_len: [1, 4]
+  startle_flee_p: 0.5
+  startle_retarget_p: 0.5
+  startle_retarget_radius_cheb: 4
+detector:
+  guesses: 3
+  pulse_charges: 3
+  pulse_cooldown: 8
+  pulse_radius_cheb: 3
+  pulse_grid: [6, 6]
+rewards:
+  detected: [-1.0, 1.0]
+  extracted: [1.0, -1.0]
+  mission_failed: [-0.5, 0.5]
+  shaping: {enabled: false, kappa: 0.0}
+baselines:
+  heuristic_detector:
+    # weights over z-scored per-slot features (higher score = more suspicious)
+    w_straightness: 1.0
+    w_low_stop: 0.6
+    w_distinct_visits: 1.0
+    w_low_dirchange: 0.8
+    w_pulse_return: 1.0
+    w_path_length: 0.5
+    tau: 3.0
+    min_tick: 30
+    force_tick: 150
+    pulse_min_tick: 20
+model:
+  hider_nav: false        # labelled variant (see log.md): Hider consumes the private shortest-path hint
+train:
+  mode: league            # pure | league
+  n_envs: 32
+  rollout_len: 256
+  gamma: 0.995
+  gae_lambda: 0.95
+  clip: 0.2
+  epochs: 4
+  minibatch: 512
+  lr_h: 3.0e-4
+  lr_d: 3.0e-4
+  lr_final_frac: 0.1
+  ent_h: 0.01
+  ent_d_type: 0.003
+  ent_d_target: 0.01
+  vf_coef: 0.5
+  max_grad_norm: 0.5
+  target_kl: 0.02
+  snapshot_every_ticks: 80000
+  pool_size: 20
+  league_mix: [0.6, 0.2, 0.2]   # current-vs-current, H_k vs D_pool, H_pool vs D_k
+  eval_every_ticks: 100000
+  eval_episodes: 100
+  device: cpu
+warmstart:
+  bc_ticks: 200000
+  bc_sources: [mixed, bv0.3, bv0.6, bv1.0]
+  bc_epochs: 4
+  bc_lr: 1.0e-3
+  bc_batch: 512

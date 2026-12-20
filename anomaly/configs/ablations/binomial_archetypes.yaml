@@ -1,0 +1,3 @@
+inherit: ../default.yaml
+npc:
+  archetype_sampling: binomial
