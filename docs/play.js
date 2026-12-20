@@ -77,6 +77,9 @@ function describeCrowd() {
   const n = G.nNpc;
   $("nDots").textContent = n + 1;
   $("nNpc").textContent = n;
+  const g = G.geo.rules.guesses;
+  $("nGuess").textContent = `${g} ${g === 1 ? "guess" : "guesses"}`;
+  $("chance").textContent = Math.round(100 * g / (n + 1));
   renderScore();
   $("crowdNote").textContent = n === 4 ? "" : ` The Hider was trained with 4 NPCs; with ${n} it plays the same policy on a ${n < 4 ? "smaller" : "bigger"} crowd.`;
 }
@@ -202,7 +205,7 @@ function openMenu(e) {
   if (dot >= 0) {
     items.push({ head: `<span class="chip" style="background:${slotColor(dot)}"></span> Dot ${dot}${cleared ? " · cleared" : ""}` });
     items.push({ label: `Accuse dot ${dot}`, cls: "danger", kind: "accuse", arg: dot,
-      why: cleared ? "already cleared" : st.guesses <= 0 ? "no guesses left" : "", note: `${st.guesses} guess left` });
+      why: cleared ? "already cleared" : st.guesses <= 0 ? "no guesses left" : "", note: `${st.guesses} ${st.guesses === 1 ? "guess" : "guesses"} left` });
     if (R.track) items.push({ label: `Track dot ${dot}`, kind: "track", arg: dot,
       why: st.tracked >= 0 ? "a track is running" : st.track_cd > 0 ? `cooldown ${st.track_cd}` : "", note: `${R.track_duration} ticks` });
   } else {

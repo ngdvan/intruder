@@ -61,6 +61,12 @@ class NumpyHider:
         return p / p.sum()
 
 
+def guesses_for(n_dots: int) -> int:
+    """Accusations allowed in the web game: 30% of all dots, rounded up, clamped to 1..5.
+    Integer form of ceil(0.3 * n) (0.3 * 10 is 3.0000000000000004 in floating point)."""
+    return max(1, min(5, (3 * int(n_dots) + 9) // 10))
+
+
 class Game:
     def __init__(self, cfg: dict, weights_npz: bytes):
         self.base_cfg = cfg
@@ -81,6 +87,7 @@ class Game:
         cfg = copy.deepcopy(self.base_cfg)
         cfg["world"]["n_dots"] = n_npc + 1
         cfg["npc"]["archetype_sampling"] = "binomial"
+        cfg["detector"]["guesses"] = guesses_for(n_npc + 1)
         self._build(cfg)
         return self.geometry_json()
 

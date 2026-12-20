@@ -298,3 +298,12 @@ RTX 3060 present but unused), numpy 2.3.0. Rules config hash `sha256:5e475417ad8
   The Hider still completes its mission at every size. How stealthy it is at untrained crowd sizes was **not** measured; it was trained at 5 dots only.
   Guesses stay at 1 for every size.
 - Headless-Edge test: crowd 10 and crowd 2 games start and render, and a full 10-NPC autotest game plays to EXTRACTED.
+
+## 2026-12-20 — Web game: guesses scale with crowd size
+- **Rule (user):** guesses = ceil(30% × dots), clamped to [1, 5]. Implemented as the integer `(3n + 9) // 10`, because 0.3 × 10 is
+  3.0000000000000004 in floating point. Dots 3/4/5/6/7/8/9/10/11 → guesses 1/2/2/2/3/3/3/3/4. Random-guess win chance ≈ guesses/dots
+  (33–40%). Web game only (`webgame.guesses_for`); configs/easy.yaml keeps 1 guess.
+- **Note:** the shipped Hider was trained with 1 guess. It sees the Detector's guesses as a normalized scalar (guesses / max), so
+  this is a mild distribution shift for the agent. Not retrained.
+- **Check:** headless Edge, 10 NPCs: 4 guesses shown; 3 wrong accusations leave 1 guess with accuse still enabled; the 4th, on the
+  Hider, ends DETECTED.

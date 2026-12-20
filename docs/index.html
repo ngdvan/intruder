@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>ANOMALY — find the intruder</title>
 <meta name="description" content="Play the Detector against a reinforcement-learning Hider: one of the dots has a secret mission. Find it before it escapes.">
-<link rel="stylesheet" href="play.css?v=5">
+<link rel="stylesheet" href="play.css?v=6">
 </head>
 <body>
 <header class="topbar">
@@ -77,7 +77,8 @@
         reinforcement-learning agent with a secret mission: visit 3 of the 6 stations <b>A–F</b> in a secret order,
         standing on each for 3 ticks. Then it must survive 15 more ticks to escape.<span class="muted" id="crowdNote"></span></p>
       <ul>
-        <li><b>Accuse</b> (1 guess): right = you win at once; wrong = that dot is cleared and your guess is gone.</li>
+        <li><b>Accuse</b> (<span id="nGuess">2 guesses</span> = 30% of the dots, rounded up): right = you win at once;
+          wrong = that dot is cleared and the guess is used up. Guessing at random wins about <span id="chance">40</span>%.</li>
         <li><b>Push / Pull pulse</b> (3 charges, 8-tick cooldown): every dot within 3 cells of the tile centre is shoved
           away from it (push) or toward it (pull) for one tick. Crowd dots then flinch for a few ticks. A pulse also
           knocks a dot off a station, so the Hider has to restart that station's 3-tick count.</li>
@@ -93,6 +94,6 @@
 </main>
 
 <script src="https://cdn.jsdelivr.net/pyodide/v0.26.4/full/pyodide.js"></script>
-<script src="play.js?v=5"></script>
+<script src="play.js?v=6"></script>
 </body>
 </html>
