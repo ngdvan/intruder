@@ -40,6 +40,7 @@ game = Game(json.loads(cfg_text), weights_js.to_py().tobytes())
     G.nNpc = savedCrowd();
     $("crowd").value = String(G.nNpc);
     G.geo = JSON.parse(G.game.configure(G.nNpc));
+    G.scene = PX.buildScene(G.geo);
     describeCrowd();
     const c = $("arena");
     G.cell = Math.floor(c.width / G.geo.width);
@@ -47,10 +48,11 @@ game = Game(json.loads(cfg_text), weights_js.to_py().tobytes())
     $("about").innerHTML = `Hider: PPO + league self-play, ${meta.ticks.toLocaleString()} training ticks, ` +
       `${meta.params.toLocaleString()} weights (NumPy port verified against PyTorch, max logit diff ${meta.verify_max_logit_diff.toExponential(1)}). ` +
       `Simulator: the exact Python rules used in training, running in your browser via Pyodide. ` +
+      `Pixel art: original, drawn in code for this project (CC0). ` +
       `<a href="https://github.com/ngdvan/intruder">Source</a>.`;
     G.ready = true;
     renderScore();
-    say("Ready", `One of these ${G.nNpc + 1} dots is an agent on a secret mission. Find it before it escapes.`, "Start game");
+    say("Ready", `One of these ${G.nNpc + 1} runners is an agent on a secret mission. Find it before it escapes.`, "Start game");
     if (new URLSearchParams(location.search).has("autotest")) autotest();
   } catch (e) {
     console.error(e);
@@ -91,6 +93,7 @@ function newGame() {
   if (want !== G.nNpc) {  // crowd size changes take effect at a new game
     G.nNpc = want;
     G.geo = JSON.parse(G.game.configure(want));
+    G.scene = PX.buildScene(G.geo);
     try { localStorage.setItem("anomaly_crowd", String(want)); } catch (e) { /* storage unavailable */ }
     describeCrowd();
   }
@@ -101,6 +104,8 @@ function newGame() {
   }
   G.st = JSON.parse(G.game.new(seed));
   G.hist = [G.st.positions];
+  G.prev = G.st.positions; G.tickAt = 0; G.tickDur = 1;
+  G.dir = G.st.positions.map((_, i) => (i * 3) % 4); G.moving = G.st.positions.map(() => false);
   G.sel = -1; G.pending = null; G.previewTile = -1;
   if (MENU.open) closeMenu(false);
   G.practice = $("practice").checked;
@@ -115,8 +120,17 @@ function tick() {
   if (!G.st || G.st.done) return;
   const act = G.pending || { kind: "observe", arg: -1 };
   G.pending = null;
+  const before = G.st.positions;
   G.st = JSON.parse(G.game.step(act.kind, act.arg));
   G.hist.push(G.st.positions);
+  G.prev = before;
+  G.st.positions.forEach(([x, y], i) => {
+    const dx = x - before[i][0], dy = y - before[i][1];
+    G.moving[i] = dx !== 0 || dy !== 0;
+    G.dir[i] = PX.dirOf(dx, dy, G.dir[i]);
+  });
+  G.tickAt = performance.now();
+  G.tickDur = G.playing ? Math.min(600, Math.max(120, 700 / +$("speed").value)) : 220;
   if (G.st.done) { stop(); finish(); }
   render();
 }
@@ -147,7 +161,7 @@ function finish() {
   renderScore();
   const why = { DETECTED: "You caught the Hider!", EXTRACTED: "The Hider completed its mission and escaped.",
     DEADLINE_MISSION_FAILED: "Time ran out before the Hider could escape." }[r.outcome];
-  const rows = [["Hider", `dot ${r.hider_slot}`], ["Mission", r.mission.join(" → ")], ["Stations done", `${r.progress}/3`],
+  const rows = [["Hider", `runner ${r.hider_slot}`], ["Mission", r.mission.join(" → ")], ["Stations done", `${r.progress}/3`],
     ["Credited at ticks", r.credit_ticks.join(", ") || "—"], ["Ended", `tick ${r.tick}`]];
   say(win ? "You win" : "You lose",
     `<span class="${win ? "win" : "loss"}">${why}</span>` +
@@ -203,10 +217,10 @@ function openMenu(e) {
   const pulseWhy = st.charges <= 0 ? "no charges left" : st.pulse_cd > 0 ? `cooldown ${st.pulse_cd}` : "";
   const items = [];
   if (dot >= 0) {
-    items.push({ head: `<span class="chip" style="background:${slotColor(dot)}"></span> Dot ${dot}${cleared ? " · cleared" : ""}` });
-    items.push({ label: `Accuse dot ${dot}`, cls: "danger", kind: "accuse", arg: dot,
+    items.push({ head: `<span class="chip" style="background:${slotColor(dot)}"></span> Runner ${dot}${cleared ? " · cleared" : ""}` });
+    items.push({ label: `Accuse runner ${dot}`, cls: "danger", kind: "accuse", arg: dot,
       why: cleared ? "already cleared" : st.guesses <= 0 ? "no guesses left" : "", note: `${st.guesses} ${st.guesses === 1 ? "guess" : "guesses"} left` });
-    if (R.track) items.push({ label: `Track dot ${dot}`, kind: "track", arg: dot,
+    if (R.track) items.push({ label: `Track runner ${dot}`, kind: "track", arg: dot,
       why: st.tracked >= 0 ? "a track is running" : st.track_cd > 0 ? `cooldown ${st.track_cd}` : "", note: `${R.track_duration} ticks` });
   } else {
     items.push({ head: "Pulse this area" });
@@ -277,20 +291,19 @@ function render() {
   if (!st) return;
   const c = $("arena"), ctx = c.getContext("2d"), cs = G.cell, k = G.hist.length - 1;
   const cleared = new Set(st.cleared);
-  ctx.fillStyle = css("--surface-1"); ctx.fillRect(0, 0, c.width, c.height);
-  ctx.strokeStyle = css("--grid"); ctx.lineWidth = 1;
-  for (let x = 0; x <= geo.width; x++) { ctx.beginPath(); ctx.moveTo(x * cs + .5, 0); ctx.lineTo(x * cs + .5, geo.height * cs); ctx.stroke(); }
-  for (let y = 0; y <= geo.height; y++) { ctx.beginPath(); ctx.moveTo(0, y * cs + .5); ctx.lineTo(geo.width * cs, y * cs + .5); ctx.stroke(); }
-  ctx.fillStyle = css("--wall");
-  geo.walls.forEach(([x, y]) => ctx.fillRect(x * cs, y * cs, cs, cs));
+  const now = performance.now();
+  const f = Math.min(1, Math.max(0, (now - G.tickAt) / G.tickDur));  // glide progress between ticks
+  const at = (i) => [G.prev[i][0] + (st.positions[i][0] - G.prev[i][0]) * f, G.prev[i][1] + (st.positions[i][1] - G.prev[i][1]) * f];
+  ctx.imageSmoothingEnabled = false;
+  ctx.drawImage(G.scene, 0, 0, c.width, c.height);
   const reveal = st.done ? st.reveal : null;
   const mission = reveal ? reveal.mission : [];
-  Object.entries(geo.stations).forEach(([n, [x, y]]) => {
-    ctx.strokeStyle = css("--station"); ctx.lineWidth = 3;
-    rr(ctx, x * cs + 3, y * cs + 3, cs - 6, cs - 6, 6); ctx.stroke();
-    ctx.fillStyle = css("--text-primary"); ctx.font = `600 ${cs * 0.32}px system-ui`; ctx.textAlign = "left"; ctx.textBaseline = "top";
+  Object.entries(geo.stations).forEach(([n, [x, y]]) => {  // crisp station letters (+ mission order after the reveal)
     const mi = mission.indexOf(n);
-    ctx.fillText(n + (mi >= 0 ? ` ${mi + 1}` : ""), x * cs + 5, y * cs + 4);
+    ctx.font = `800 ${cs * 0.34}px system-ui`; ctx.textAlign = "left"; ctx.textBaseline = "top";
+    ctx.lineWidth = 3; ctx.strokeStyle = "#1c1c22"; ctx.fillStyle = "#fff4cc";
+    const label = n + (mi >= 0 ? ` ${mi + 1}` : "");
+    ctx.strokeText(label, x * cs - 4, y * cs - 8); ctx.fillText(label, x * cs - 4, y * cs - 8);
   });
   // pulse area preview (while the click menu offers a pulse)
   if (G.previewTile >= 0) {
@@ -327,16 +340,25 @@ function render() {
   else if (G.peek >= 0) trail(G.peek, 0, css("--text-primary"), 2, 0.5, [5, 4]);
   if (st.tracked >= 0 && lastTrack) trail(st.tracked, lastTrack.t, slotColor(st.tracked), 4, 0.9);
   if (G.sel >= 0) trail(G.sel, Math.max(0, k - TRAIL), slotColor(G.sel), 2.5, 0.75);
-  st.positions.forEach(([x, y], s) => {
-    const cx = (x + .5) * cs, cy = (y + .5) * cs, r = cs * 0.34, cl = cleared.has(s);
-    ctx.beginPath(); ctx.arc(cx, cy, r, 0, 2 * Math.PI);
-    ctx.fillStyle = cl ? css("--dot-cleared") : slotColor(s); ctx.fill();
-    ctx.lineWidth = 2; ctx.strokeStyle = css("--surface-1"); ctx.stroke();
-    ctx.fillStyle = "#fff"; ctx.font = `700 ${cs * 0.32}px system-ui`; ctx.textAlign = "center"; ctx.textBaseline = "middle";
-    if (!cl) ctx.fillText(String(s), cx, cy + 1);
-    else {
-      ctx.strokeStyle = css("--text-secondary"); ctx.lineWidth = 2; ctx.beginPath();
-      ctx.moveTo(cx - r * .6, cy - r * .6); ctx.lineTo(cx + r * .6, cy + r * .6); ctx.moveTo(cx + r * .6, cy - r * .6); ctx.lineTo(cx - r * .6, cy + r * .6); ctx.stroke();
+  const order = st.positions.map((_, i) => i).sort((p, q) => at(p)[1] - at(q)[1]);  // draw back-to-front
+  order.forEach((s) => {
+    const [fx, fy] = at(s);
+    const cx = (fx + .5) * cs, cy = (fy + .5) * cs, r = cs * 0.34, cl = cleared.has(s);
+    const frame = G.moving[s] && f < 1 ? 1 + (Math.floor(f * 4) % 2) : 0;
+    const sx = Math.round(fx * PX.P) * (cs / PX.P), sy = Math.round(fy * PX.P) * (cs / PX.P);
+    ctx.fillStyle = "rgba(20,15,10,0.28)";  // ground shadow
+    ctx.beginPath(); ctx.ellipse(cx + 2, cy + cs * 0.3, cs * 0.3, cs * 0.12, 0, 0, 2 * Math.PI); ctx.fill();
+    ctx.globalAlpha = cl ? 0.55 : 1;
+    ctx.drawImage(PX.runner(s, slotColor(s), G.dir[s], frame, cl), sx, sy, cs, cs);
+    ctx.globalAlpha = 1;
+    // number badge
+    const bx = Math.min(cx + cs * 0.22, c.width - cs * 0.44), by = Math.max(2, cy - cs * 0.62);
+    ctx.fillStyle = cl ? "#6b6b6b" : "#1c1c22"; rr(ctx, bx, by, cs * 0.42, cs * 0.34, 4); ctx.fill();
+    ctx.fillStyle = "#fff"; ctx.font = `800 ${cs * 0.26}px system-ui`; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+    ctx.fillText(String(s), bx + cs * 0.21, by + cs * 0.18);
+    if (cl) {
+      ctx.strokeStyle = "#c93a3b"; ctx.lineWidth = 3; ctx.beginPath();
+      ctx.moveTo(cx - r * .7, cy - r * .7); ctx.lineTo(cx + r * .7, cy + r * .7); ctx.moveTo(cx + r * .7, cy - r * .7); ctx.lineTo(cx - r * .7, cy + r * .7); ctx.stroke();
     }
     if (st.tracked === s && lastTrack) {
       ctx.strokeStyle = css("--text-primary"); ctx.lineWidth = 2; ctx.setLineDash([3, 3]);
@@ -362,16 +384,16 @@ function renderPanel() {
   $("hPcd").textContent = st.pulse_cd;
   $("hTcd").textContent = st.tracked >= 0 ? "on" : st.track_cd;
   $("selInfo").innerHTML = G.sel >= 0
-    ? `<span class="chip" style="background:${slotColor(G.sel)}"></span> Dot ${G.sel}${st.cleared.includes(G.sel) ? " (cleared)" : ""} · trail = last ${TRAIL} ticks`
-    : "Click a dot (or empty ground) to see what you can do.";
+    ? `<span class="chip" style="background:${slotColor(G.sel)}"></span> Runner ${G.sel}${st.cleared.includes(G.sel) ? " (cleared)" : ""} · trail = last ${TRAIL} ticks`
+    : "Click a runner (or empty ground) to see what you can do.";
   $("pending").textContent = G.pending ? `Queued for next tick: ${G.pending.kind} ${G.pending.arg}` : "";
-  $("hint").textContent = G.practice && live ? "Practice game: the Hider is marked. Not counted in your score." : "Click a dot or the ground: a menu shows every action. Space = play / pause.";
+  $("hint").textContent = G.practice && live ? "Practice game: the Hider is marked. Not counted in your score." : "Click a runner or the ground: a menu shows every action. Space = play / pause.";
   const ol = $("events");
   ol.innerHTML = st.events.length ? "" : "<li class='muted'>nothing yet</li>";
   st.events.forEach((e) => {
     const li = document.createElement("li");
     li.textContent = `t=${e.t}: ` + (e.type === "pulse" ? `${(e.mode || "push")} pulse at tile ${e.center}`
-      : e.type === "track" ? `tracking dot ${e.slot}` : e.type === "accuse_wrong" ? `accused dot ${e.slot}: wrong` : `accused dot ${e.slot}: CORRECT`);
+      : e.type === "track" ? `tracking runner ${e.slot}` : e.type === "accuse_wrong" ? `accused runner ${e.slot}: wrong` : `accused runner ${e.slot}: CORRECT`);
     ol.appendChild(li);
   });
 }
@@ -397,5 +419,12 @@ function autotest() {
   }
   document.title = `AUTOTEST ${G.st.done ? "OK" : "INCOMPLETE"} ${G.st.reveal ? G.st.reveal.outcome : ""} t=${G.st.t} events=${G.st.events.length}`;
 }
+
+/* redraw every frame while runners glide between ticks */
+function animate() {
+  if (G.st && G.scene && performance.now() - G.tickAt < G.tickDur + 40) render();
+  requestAnimationFrame(animate);
+}
+requestAnimationFrame(animate);
 
 boot();

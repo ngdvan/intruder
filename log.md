@@ -307,3 +307,12 @@ RTX 3060 present but unused), numpy 2.3.0. Rules config hash `sha256:5e475417ad8
   this is a mild distribution shift for the agent. Not retrained.
 - **Check:** headless Edge, 10 NPCs: 4 guesses shown; 3 wrong accusations leave 1 guess with accuse still enabled; the 4th, on the
   Hider, ends DETECTED.
+
+## 2026-12-21 — Web game: pixel-art runners, plaza and planters
+- **Change (user request):** dots → top-down pixel-art runners, drawn by me in code (`docs/pixelart.js`, CC0; no downloaded assets):
+  - Runners: an 8×8 sprite with outline; shirt in the slot colour; hair and skin varied per slot; 4-way facing; idle plus 2 run frames;
+    they glide between ticks with requestAnimationFrame. Number badges are kept for identification.
+  - Scene: a stone-paved plaza; hedge planters with stone rims, flowers and drop shadows replace the walls; glowing amber pads mark the stations.
+  - Drawn at 10 art px per cell into 240×180 and scaled ×4 with smoothing off. Text, trails and menus stay crisp on top.
+- UI wording changed from "dots" to "runners". Rules and simulator are unchanged.
+- **Check:** headless Edge: renders at 5 and 11 runners; the click menu works (track applied); a full autotest game plays to the end.

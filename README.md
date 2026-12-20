@@ -11,6 +11,9 @@ pulses and tracking.
 The web version runs the exact Python simulator in the browser with [Pyodide](https://pyodide.org); the Hider network
 is a NumPy port of the PyTorch policy, verified against it by `anomaly/scripts/export_web.py`.
 
+Pixel art (runners, plaza, hedge planters, station pads) is original and generated in code in
+[docs/pixelart.js](docs/pixelart.js), released as CC0.
+
 Current web opponent: the **easy** curriculum stage (`anomaly/configs/easy.yaml`): 5 dots, 1 guess, push/pull pulses
 and tracking. The full spec v0.2 stage (30 dots) is trained with `configs/default.yaml` / `configs/nav_t1.yaml`.
 

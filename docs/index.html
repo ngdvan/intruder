@@ -4,8 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>ANOMALY — find the intruder</title>
-<meta name="description" content="Play the Detector against a reinforcement-learning Hider: one of the dots has a secret mission. Find it before it escapes.">
-<link rel="stylesheet" href="play.css?v=6">
+<meta name="description" content="Play the Detector against a reinforcement-learning Hider: one of the runners has a secret mission. Find it before it escapes.">
+<link rel="stylesheet" href="play.css?v=7">
 </head>
 <body>
 <header class="topbar">
@@ -27,7 +27,7 @@
         </select>
       </label>
       <label class="field">Crowd
-        <select id="crowd" title="Number of scripted NPCs (plus 1 Hider)">
+        <select id="crowd" title="Number of scripted crowd runners (plus 1 Hider)">
           <option value="2">2 NPCs</option><option value="3">3 NPCs</option><option value="4" selected>4 NPCs</option>
           <option value="5">5 NPCs</option><option value="6">6 NPCs</option><option value="7">7 NPCs</option>
           <option value="8">8 NPCs</option><option value="9">9 NPCs</option><option value="10">10 NPCs</option>
@@ -48,7 +48,7 @@
         </div>
       </div>
     </div>
-    <p class="hint" id="hint">Click a dot or the ground: a menu shows every action. Space = play / pause.</p>
+    <p class="hint" id="hint">Click a runner or the ground: a menu shows every action. Space = play / pause.</p>
   </section>
 
   <aside class="side">
@@ -62,7 +62,7 @@
 
     <div class="card">
       <h3>Your move</h3>
-      <div class="sel" id="selInfo">Click a dot (or empty ground) to see what you can do.</div>
+      <div class="sel" id="selInfo">Click a runner (or empty ground) to see what you can do.</div>
       <div class="pending" id="pending"></div>
     </div>
 
@@ -73,19 +73,19 @@
 
     <details class="card rules" open>
       <summary><h3>How to play</h3></summary>
-      <p><span id="nDots">5</span> dots move around the map. <span id="nNpc">4</span> are scripted crowd members. <b>One is the Hider</b>, a trained
+      <p><span id="nDots">5</span> runners move around the plaza. <span id="nNpc">4</span> are scripted crowd members. <b>One is the Hider</b>, a trained
         reinforcement-learning agent with a secret mission: visit 3 of the 6 stations <b>A–F</b> in a secret order,
         standing on each for 3 ticks. Then it must survive 15 more ticks to escape.<span class="muted" id="crowdNote"></span></p>
       <ul>
-        <li><b>Accuse</b> (<span id="nGuess">2 guesses</span> = 30% of the dots, rounded up): right = you win at once;
-          wrong = that dot is cleared and the guess is used up. Guessing at random wins about <span id="chance">40</span>%.</li>
-        <li><b>Push / Pull pulse</b> (3 charges, 8-tick cooldown): every dot within 3 cells of the tile centre is shoved
-          away from it (push) or toward it (pull) for one tick. Crowd dots then flinch for a few ticks. A pulse also
-          knocks a dot off a station, so the Hider has to restart that station's 3-tick count.</li>
-        <li><b>Track</b> (25-tick cooldown): highlights one dot's path for 10 ticks.</li>
+        <li><b>Accuse</b> (<span id="nGuess">2 guesses</span> = 30% of the runners, rounded up): right = you win at once;
+          wrong = that runner is cleared and the guess is used up. Guessing at random wins about <span id="chance">40</span>%.</li>
+        <li><b>Push / Pull pulse</b> (3 charges, 8-tick cooldown): every runner within 3 cells of the tile centre is shoved
+          away from it (push) or toward it (pull) for one tick. Crowd runners then flinch for a few ticks. A pulse also
+          knocks a runner off a station, so the Hider has to restart that station's 3-tick count.</li>
+        <li><b>Track</b> (25-tick cooldown): highlights one runner's path for 10 ticks.</li>
         <li>You win if you catch the Hider, or if it hasn't escaped by tick 180 (a smaller win). You lose if it escapes.</li>
       </ul>
-      <p class="muted">Click a dot for Accuse / Track / Push / Pull; click empty ground for Push / Pull there. The game pauses
+      <p class="muted">Click a runner for Accuse / Track / Push / Pull; click empty ground for Push / Pull there. The game pauses
         while the menu is open, and your action happens on the next tick. Space = play / pause.</p>
     </details>
 
@@ -94,6 +94,7 @@
 </main>
 
 <script src="https://cdn.jsdelivr.net/pyodide/v0.26.4/full/pyodide.js"></script>
-<script src="play.js?v=6"></script>
+<script src="pixelart.js?v=7"></script>
+<script src="play.js?v=7"></script>
 </body>
 </html>
