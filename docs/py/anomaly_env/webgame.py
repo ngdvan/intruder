@@ -8,6 +8,7 @@ progress are added in the terminal `reveal` block only.
 """
 from __future__ import annotations
 
+import copy
 import io
 import json
 
@@ -62,12 +63,26 @@ class NumpyHider:
 
 class Game:
     def __init__(self, cfg: dict, weights_npz: bytes):
-        self.cfg = cfg
+        self.base_cfg = cfg
         self.geom = Geometry(cfg)
+        self.hider = NumpyHider(dict(np.load(io.BytesIO(bytes(weights_npz)))))
+        self._build(cfg)
+
+    def _build(self, cfg):
+        self.cfg = cfg
         self.world = World(cfg, self.geom, robust_eval=True)
         self.acts = self.world.acts
-        self.hider = NumpyHider(dict(np.load(io.BytesIO(bytes(weights_npz)))))
         self.history = []
+
+    def configure(self, n_npc: int) -> str:
+        """Change the crowd size (n_npc NPCs + 1 Hider). The Hider net is permutation-equivariant over dots, so the
+        same weights run for any count; NPC archetypes are sampled independently (binomial), keeping dots exchangeable."""
+        n_npc = int(max(1, min(int(n_npc), 20)))
+        cfg = copy.deepcopy(self.base_cfg)
+        cfg["world"]["n_dots"] = n_npc + 1
+        cfg["npc"]["archetype_sampling"] = "binomial"
+        self._build(cfg)
+        return self.geometry_json()
 
     # ---------------------------------------------------------------- api (JSON strings for JS)
     def geometry_json(self) -> str:

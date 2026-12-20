@@ -280,3 +280,21 @@ RTX 3060 present but unused), numpy 2.3.0. Rules config hash `sha256:5e475417ad8
   - Browser controller (CPython) vs passive: EXTRACTED 1.00 over 100 episodes.
   - Headless-Edge (CDP) autotest of docs/: Pyodide boot ≈ 5 s; a full game played and revealed.
 - **Tests:** 42 passed.
+
+## 2026-12-20 — Web game: selectable crowd size (2–10 NPCs + Hider)
+- **Change:** a crowd selector on the play page. `Game.configure(n_npc)` rebuilds the world with n_npc+1 dots and binomial
+  NPC archetypes, so dots stay exchangeable. The same Hider weights are reused: the net is permutation-equivariant over dots
+  (a shared entity encoder with mean/max pooling), so it runs for any count. Score is kept per crowd size. Dots 8+ are grey and identified by their number.
+- **Check** (`webgame.Game` in CPython, Hider iter_00049 trained at 5 dots, 150 eps per size vs passive Detector, seeds 10000+):
+
+| NPCs | dots | NumPy vs PyTorch max logit diff | Hider EXTRACTED vs passive |
+|---|---|---|---|
+| 2 | 3 | 1.3e-6 | 1.000 |
+| 4 | 5 | 9.5e-7 | 1.000 |
+| 6 | 7 | 9.5e-7 | 0.993 |
+| 8 | 9 | 1.2e-6 | 1.000 |
+| 10 | 11 | 7.2e-7 | 1.000 |
+
+  The Hider still completes its mission at every size. How stealthy it is at untrained crowd sizes was **not** measured; it was trained at 5 dots only.
+  Guesses stay at 1 for every size.
+- Headless-Edge test: crowd 10 and crowd 2 games start and render, and a full 10-NPC autotest game plays to EXTRACTED.

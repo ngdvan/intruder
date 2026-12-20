@@ -37,7 +37,10 @@ game = Game(json.loads(cfg_text), weights_js.to_py().tobytes())
 `);
     G.py = py;
     G.game = py.globals.get("game");
-    G.geo = JSON.parse(G.game.geometry_json());
+    G.nNpc = savedCrowd();
+    $("crowd").value = String(G.nNpc);
+    G.geo = JSON.parse(G.game.configure(G.nNpc));
+    describeCrowd();
     const c = $("arena");
     G.cell = Math.floor(c.width / G.geo.width);
     c.height = G.cell * G.geo.height;
@@ -47,7 +50,7 @@ game = Game(json.loads(cfg_text), weights_js.to_py().tobytes())
       `<a href="https://github.com/ngdvan/intruder">Source</a>.`;
     G.ready = true;
     renderScore();
-    say("Ready", "One of these five dots is an agent on a secret mission. Find it before it escapes.", "Start game");
+    say("Ready", `One of these ${G.nNpc + 1} dots is an agent on a secret mission. Find it before it escapes.`, "Start game");
     if (new URLSearchParams(location.search).has("autotest")) autotest();
   } catch (e) {
     console.error(e);
@@ -64,9 +67,30 @@ function say(title, text, btn) {
 }
 
 /* ------------------------------------------------------------------ game flow */
+function savedCrowd() {
+  let n = 4;
+  try { n = parseInt(localStorage.getItem("anomaly_crowd") || "4", 10); } catch (e) { /* storage unavailable */ }
+  return Number.isFinite(n) && n >= 2 && n <= 10 ? n : 4;
+}
+
+function describeCrowd() {
+  const n = G.nNpc;
+  $("nDots").textContent = n + 1;
+  $("nNpc").textContent = n;
+  renderScore();
+  $("crowdNote").textContent = n === 4 ? "" : ` The Hider was trained with 4 NPCs; with ${n} it plays the same policy on a ${n < 4 ? "smaller" : "bigger"} crowd.`;
+}
+
 function newGame() {
   if (!G.ready) return;
   stop();
+  const want = parseInt($("crowd").value, 10);
+  if (want !== G.nNpc) {  // crowd size changes take effect at a new game
+    G.nNpc = want;
+    G.geo = JSON.parse(G.game.configure(want));
+    try { localStorage.setItem("anomaly_crowd", String(want)); } catch (e) { /* storage unavailable */ }
+    describeCrowd();
+  }
   let seed = parseInt($("seed").value, 10);
   if (!Number.isFinite(seed) || $("seed").dataset.auto !== "0") {
     seed = Math.floor(Math.random() * 1e9);
@@ -115,7 +139,7 @@ function finish() {
   if (G.scored) {
     const s = loadScore();
     s[r.outcome] = (s[r.outcome] || 0) + 1;
-    try { localStorage.setItem("anomaly_score", JSON.stringify(s)); } catch (e) { /* storage unavailable */ }
+    try { localStorage.setItem(scoreKey(), JSON.stringify(s)); } catch (e) { /* storage unavailable */ }
   }
   renderScore();
   const why = { DETECTED: "You caught the Hider!", EXTRACTED: "The Hider completed its mission and escaped.",
@@ -128,11 +152,12 @@ function finish() {
     (G.scored ? "" : "<span class='muted'>Practice game: not counted.</span>"), "Play again");
 }
 
-function loadScore() { try { return JSON.parse(localStorage.getItem("anomaly_score") || "{}"); } catch (e) { return {}; } }
+const scoreKey = () => `anomaly_score_npc${G.nNpc}`;  // separate record per crowd size
+function loadScore() { try { return JSON.parse(localStorage.getItem(scoreKey()) || "{}"); } catch (e) { return {}; } }
 function renderScore() {
   const s = loadScore();
   const w = (s.DETECTED || 0) + (s.DEADLINE_MISSION_FAILED || 0), l = s.EXTRACTED || 0;
-  $("score").textContent = w + l ? `You ${w} – ${l} Hider  (caught ${s.DETECTED || 0}, timed out ${s.DEADLINE_MISSION_FAILED || 0})` : "";
+  $("score").textContent = `${G.nNpc} NPCs: ` + (w + l ? `you ${w} – ${l} Hider  (caught ${s.DETECTED || 0}, timed out ${s.DEADLINE_MISSION_FAILED || 0})` : "no games yet");
 }
 
 /* ------------------------------------------------------------------ input */
@@ -141,6 +166,10 @@ $("ovBtn").onclick = newGame;
 $("btnPlay").onclick = () => (G.playing ? stop() : play());
 $("btnStep").onclick = () => { stop(); tick(); };
 $("seed").oninput = () => { $("seed").dataset.auto = "0"; };
+$("crowd").onchange = () => {
+  if (G.st && !G.st.done && +$("crowd").value !== G.nNpc) $("hint").textContent = `Crowd size ${$("crowd").value} NPCs applies when you start a new game.`;
+  else if (!G.st || G.st.done) newGame();
+};
 $("practice").onchange = () => { if (G.st && !G.st.done) { $("practice").checked = G.practice; $("hint").textContent = "Practice mode applies from the next game."; } };
 
 function cellFromEvent(e) {
@@ -237,7 +266,8 @@ document.addEventListener("keydown", (e) => {  // the only keyboard shortcut
 });
 
 /* ------------------------------------------------------------------ drawing */
-const slotColor = (s) => css(`--slot-${(s % 8) + 1}`);
+/* 8 validated categorical hues for dots 0-7; dots 8+ are neutral grey (their number tells them apart) */
+const slotColor = (s) => (s < 8 ? css(`--slot-${s + 1}`) : css("--dot-extra"));
 
 function render() {
   const st = G.st, geo = G.geo;
@@ -357,8 +387,8 @@ function autotest() {
   while (!G.st.done && n < 400) {
     const st = G.st, r = Math.random();
     if (st.can.pulse && r < 0.03) submit(r < 0.015 ? "push" : "pull", Math.floor(Math.random() * 36));
-    else if (st.can.track && r < 0.06) submit("track", Math.floor(Math.random() * 5));
-    else if (st.can.accuse && st.t > 100 && r < 0.08) submit("accuse", Math.floor(Math.random() * 5));
+    else if (st.can.track && r < 0.06) submit("track", Math.floor(Math.random() * G.st.positions.length));
+    else if (st.can.accuse && st.t > 100 && r < 0.08) submit("accuse", Math.floor(Math.random() * G.st.positions.length));
     else tick();
     n++;
   }

@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>ANOMALY — find the intruder</title>
 <meta name="description" content="Play the Detector against a reinforcement-learning Hider: one of the dots has a secret mission. Find it before it escapes.">
-<link rel="stylesheet" href="play.css?v=4">
+<link rel="stylesheet" href="play.css?v=5">
 </head>
 <body>
 <header class="topbar">
@@ -25,6 +25,13 @@
           <option value="0.5">0.5 ticks/s</option><option value="1" selected>1 tick/s</option>
           <option value="2">2 ticks/s (real time)</option><option value="4">4 ticks/s</option>
         </select>
+      </label>
+      <label class="field">Crowd
+        <select id="crowd" title="Number of scripted NPCs (plus 1 Hider)">
+          <option value="2">2 NPCs</option><option value="3">3 NPCs</option><option value="4" selected>4 NPCs</option>
+          <option value="5">5 NPCs</option><option value="6">6 NPCs</option><option value="7">7 NPCs</option>
+          <option value="8">8 NPCs</option><option value="9">9 NPCs</option><option value="10">10 NPCs</option>
+        </select> + Hider
       </label>
       <label class="field">Seed <input id="seed" type="number" min="0" step="1" style="width:7em"></label>
       <label class="field small" title="Shows the Hider during play. The game is then not counted in your score.">
@@ -66,9 +73,9 @@
 
     <details class="card rules" open>
       <summary><h3>How to play</h3></summary>
-      <p>Five dots move around the map. Four are scripted crowd members. <b>One is the Hider</b>, a trained
+      <p><span id="nDots">5</span> dots move around the map. <span id="nNpc">4</span> are scripted crowd members. <b>One is the Hider</b>, a trained
         reinforcement-learning agent with a secret mission: visit 3 of the 6 stations <b>A–F</b> in a secret order,
-        standing on each for 3 ticks. Then it must survive 15 more ticks to escape.</p>
+        standing on each for 3 ticks. Then it must survive 15 more ticks to escape.<span class="muted" id="crowdNote"></span></p>
       <ul>
         <li><b>Accuse</b> (1 guess): right = you win at once; wrong = that dot is cleared and your guess is gone.</li>
         <li><b>Push / Pull pulse</b> (3 charges, 8-tick cooldown): every dot within 3 cells of the tile centre is shoved
@@ -86,6 +93,6 @@
 </main>
 
 <script src="https://cdn.jsdelivr.net/pyodide/v0.26.4/full/pyodide.js"></script>
-<script src="play.js?v=4"></script>
+<script src="play.js?v=5"></script>
 </body>
 </html>
