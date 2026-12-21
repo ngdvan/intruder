@@ -1,0 +1,22 @@
+# PORTRAIT + MIXED CROWD (rules variant for the web game, NOT the spec v0.2 benchmark).
+# Easy-stage tools (pull pulses, tracking) on a 15x27 portrait map (~9:16, fits a vertical phone screen),
+# trained on every crowd size the web game offers: 3..11 dots (2..10 NPCs + Hider).
+inherit: easy.yaml
+world:
+  width: 15
+  height: 27                # 405 cells (default map: 24x18 = 432)
+  obstacles: [[4, 9, 6, 6], [10, 11, 11, 15], [3, 4, 13, 17], [5, 10, 21, 21]]   # x0,x1,y0,y1 inclusive
+  stations: {A: [2, 2], B: [12, 2], C: [7, 10], D: [7, 17], E: [2, 24], F: [12, 24]}
+  n_dots: 5                 # base size (replays, single-size tools); training uses n_dots_choices
+  n_dots_choices: [3, 4, 5, 6, 7, 8, 9, 10, 11]
+detector:
+  guesses: 2                # = guesses_for(5); per crowd size: guesses_rule
+  guesses_rule: ceil30      # ceil(30% of dots), clamped to 1..5 (same rule as the web game)
+  pulse_grid: [4, 9]        # still 36 centers -> Detector push/pull heads keep their shape
+  pulse_origin: [1, 1]
+  pulse_step: [4, 3]        # centers x = 1,5,9,13; y = 1,4,...,25; radius 3 covers every cell
+train:
+  n_envs: 36                # 4 envs per crowd size
+  eval_dots: [3, 7, 11]
+  eval_episodes: 100        # per size
+  eval_every_ticks: 100000

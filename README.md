@@ -11,11 +11,14 @@ pulses and tracking.
 The web version runs the exact Python simulator in the browser with [Pyodide](https://pyodide.org); the Hider network
 is a NumPy port of the PyTorch policy, verified against it by `anomaly/scripts/export_web.py`.
 
-Pixel art (runners, plaza, hedge planters, station pads) is original and generated in code in
-[docs/pixelart.js](docs/pixelart.js), released as CC0.
+Pixel art (runners, plaza, hedge planters, the six station landmarks) is original and generated in code in
+[docs/pixelart.js](docs/pixelart.js); sound (footsteps, music that speeds up as the clock runs down, effects) is
+synthesized with the Web Audio API in [docs/sound.js](docs/sound.js). Both are released as CC0.
 
-Current web opponent: the **easy** curriculum stage (`anomaly/configs/easy.yaml`): 5 dots, 1 guess, push/pull pulses
-and tracking. The full spec v0.2 stage (30 dots) is trained with `configs/default.yaml` / `configs/nav_t1.yaml`.
+Current web opponent: the **mobile** variant (`anomaly/configs/mobile.yaml`). It is a 10×18 portrait plaza for phone screens, with
+2–10 NPCs plus the Hider (trained on every crowd size) and guesses = 30% of the runners (rounded up). The Detector has push/pull
+pulses and tracking. Every runner's station-visit counts are public inputs, and the Hider escapes 5 ticks after its third station.
+The full spec v0.2 benchmark (30 dots) is trained with `configs/default.yaml` / `configs/nav_t1.yaml`.
 
 ```bash
 cd anomaly && python -m pip install -e ".[dev]" && python -m pytest -q

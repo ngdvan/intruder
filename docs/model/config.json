@@ -14,15 +14,24 @@
   }
  },
  "detector": {
-  "guesses": 1,
+  "guesses": 2,
+  "guesses_rule": "ceil30",
   "pulse_charges": 3,
   "pulse_cooldown": 8,
   "pulse_grid": [
-   6,
-   6
+   4,
+   9
+  ],
+  "pulse_origin": [
+   0,
+   1
   ],
   "pulse_pull": true,
-  "pulse_radius_cheb": 3,
+  "pulse_radius_cheb": 2,
+  "pulse_step": [
+   3,
+   2
+  ],
   "track": {
    "cooldown": 25,
    "duration": 10,
@@ -31,7 +40,7 @@
  },
  "mission": {
   "dwell_required": 3,
-  "extraction_ticks": 15,
+  "extraction_ticks": 5,
   "length": 3
  },
  "model": {
@@ -71,6 +80,9 @@
   "startle_retarget_p": 0.5,
   "startle_retarget_radius_cheb": 4
  },
+ "obs": {
+  "visit_stats": true
+ },
  "rewards": {
   "detected": [
    -1.0,
@@ -96,8 +108,13 @@
   "ent_d_type": 0.003,
   "ent_h": 0.01,
   "epochs": 4,
-  "eval_episodes": 200,
-  "eval_every_ticks": 50000,
+  "eval_dots": [
+   3,
+   7,
+   11
+  ],
+  "eval_episodes": 100,
+  "eval_every_ticks": 250000,
   "gae_lambda": 0.95,
   "gamma": 0.995,
   "league_mix": [
@@ -111,10 +128,10 @@
   "max_grad_norm": 0.5,
   "minibatch": 512,
   "mode": "league",
-  "n_envs": 32,
+  "n_envs": 36,
   "pool_size": 20,
   "rollout_len": 256,
-  "snapshot_every_ticks": 40000,
+  "snapshot_every_ticks": 80000,
   "target_kl": 0.02,
   "vf_coef": 0.5
  },
@@ -135,53 +152,76 @@
   "height": 18,
   "horizon": 180,
   "n_dots": 5,
+  "n_dots_choices": [
+   3,
+   4,
+   5,
+   6,
+   7,
+   8,
+   9,
+   10,
+   11
+  ],
   "obstacles": [
+   [
+    3,
+    5,
+    4,
+    4
+   ],
+   [
+    4,
+    6,
+    13,
+    13
+   ],
+   [
+    4,
+    5,
+    8,
+    9
+   ],
    [
     7,
     8,
-    3,
-    8
+    6,
+    6
    ],
    [
-    15,
-    16,
-    9,
-    14
-   ],
-   [
-    10,
-    13,
-    7,
-    7
+    1,
+    2,
+    11,
+    11
    ]
   ],
   "spawn_exclusion_cheb": 1,
   "stations": {
    "A": [
-    3,
-    3
+    1,
+    1
    ],
    "B": [
-    20,
-    4
+    8,
+    3
    ],
    "C": [
-    12,
-    14
+    2,
+    7
    ],
    "D": [
-    3,
-    15
+    7,
+    10
    ],
    "E": [
-    21,
-    15
+    1,
+    14
    ],
    "F": [
-    12,
-    2
+    8,
+    16
    ]
   },
-  "width": 24
+  "width": 10
  }
 }

@@ -51,11 +51,15 @@ class Geometry:
         # shortest-path distance maps to each station on the 8-connected, no-corner-cutting graph
         self.station_dist = np.stack([self.bfs(tuple(s)) for s in self.stations])  # (6, H, W)
 
-        # pulse centers (spec §8.4): j = 6r + c -> (4c+1, 3r+1)
-        gc, gr = cfg["detector"]["pulse_grid"]
+        # pulse centers (spec §8.4): j = gc*r + c -> (4c+1, 3r+1). Variant maps may set pulse_origin / pulse_step
+        # (defaults reproduce the spec formula exactly).
+        d = cfg["detector"]
+        gc, gr = d["pulse_grid"]
+        (ox, oy), (sx, sy) = d.get("pulse_origin", [1, 1]), d.get("pulse_step", [4, 3])
         self.pulse_centers = np.array(
-            [(4 * c + 1, 3 * r + 1) for r in range(gr) for c in range(gc)], dtype=np.int64
+            [(sx * c + ox, sy * r + oy) for r in range(gr) for c in range(gc)], dtype=np.int64
         )
+        assert ((self.pulse_centers >= 0) & (self.pulse_centers < [self.W, self.H])).all(), "pulse center off-map"
         self.n_pulse = len(self.pulse_centers)
         self.pulse_radius = int(cfg["detector"]["pulse_radius_cheb"])
 

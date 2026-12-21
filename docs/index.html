@@ -5,7 +5,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>ANOMALY — find the intruder</title>
 <meta name="description" content="Play the Detector against a reinforcement-learning Hider: one of the runners has a secret mission. Find it before it escapes.">
-<link rel="stylesheet" href="play.css?v=7">
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="play.css?v=11">
 </head>
 <body>
 <header class="topbar">
@@ -20,6 +21,7 @@
       <button id="btnNew" title="New game (N)">New game</button>
       <button id="btnPlay" title="Play / pause (Space)" disabled>▶ Play</button>
       <button id="btnStep" title="Advance one tick" disabled>Step ▸</button>
+      <button id="btnSound" title="Footsteps, music and effects (M)">🔊 Sound</button>
       <label class="field">Speed
         <select id="speed">
           <option value="0.5">0.5 ticks/s</option><option value="1" selected>1 tick/s</option>
@@ -38,7 +40,7 @@
         <input type="checkbox" id="practice"> Practice: show Hider</label>
     </div>
     <div class="canvas-wrap">
-      <canvas id="arena" width="960" height="720" aria-label="Game board"></canvas>
+      <canvas id="arena" width="600" height="1080" aria-label="Game board"></canvas>
       <div id="menu" class="menu" role="menu" hidden></div>
       <div id="overlay" class="overlay">
         <div class="overlay-card">
@@ -74,19 +76,20 @@
     <details class="card rules" open>
       <summary><h3>How to play</h3></summary>
       <p><span id="nDots">5</span> runners move around the plaza. <span id="nNpc">4</span> are scripted crowd members. <b>One is the Hider</b>, a trained
-        reinforcement-learning agent with a secret mission: visit 3 of the 6 stations <b>A–F</b> in a secret order,
-        standing on each for 3 ticks. Then it must survive 15 more ticks to escape.<span class="muted" id="crowdNote"></span></p>
+        reinforcement-learning agent with a secret mission: visit 3 of the 6 stations (<span id="stationList">Fountain, Café, …</span>) in a secret order,
+        standing on each for <span id="dwellN">3</span> ticks. Then it must survive <span id="extractN">15</span> more ticks to escape.<span class="muted" id="crowdNote"></span></p>
       <ul>
         <li><b>Accuse</b> (<span id="nGuess">2 guesses</span> = 30% of the runners, rounded up): right = you win at once;
           wrong = that runner is cleared and the guess is used up. Guessing at random wins about <span id="chance">40</span>%.</li>
-        <li><b>Push / Pull pulse</b> (3 charges, 8-tick cooldown): every runner within 3 cells of the tile centre is shoved
+        <li><b>Push / Pull pulse</b> (3 charges, 8-tick cooldown): every runner within <span id="pulseR">3</span> cells of the tile centre is shoved
           away from it (push) or toward it (pull) for one tick. Crowd runners then flinch for a few ticks. A pulse also
           knocks a runner off a station, so the Hider has to restart that station's 3-tick count.</li>
         <li><b>Track</b> (25-tick cooldown): highlights one runner's path for 10 ticks.</li>
         <li>You win if you catch the Hider, or if it hasn't escaped by tick 180 (a smaller win). You lose if it escapes.</li>
       </ul>
       <p class="muted">Click a runner for Accuse / Track / Push / Pull; click empty ground for Push / Pull there. The game pauses
-        while the menu is open, and your action happens on the next tick. Space = play / pause.</p>
+        while the menu is open, and your action happens on the next tick. Space = play / pause, M = sound.
+        The music speeds up as the clock runs down; it only knows the time, never where the Hider is.</p>
     </details>
 
     <div class="card muted small" id="about"></div>
@@ -94,7 +97,8 @@
 </main>
 
 <script src="https://cdn.jsdelivr.net/pyodide/v0.26.4/full/pyodide.js"></script>
-<script src="pixelart.js?v=7"></script>
-<script src="play.js?v=7"></script>
+<script src="pixelart.js?v=11"></script>
+<script src="sound.js?v=11"></script>
+<script src="play.js?v=11"></script>
 </body>
 </html>

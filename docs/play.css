@@ -47,12 +47,26 @@ select, input { background: var(--surface-1); border: 1px solid var(--border); b
 .spacer { flex: 1; }
 .score { font-variant-numeric: tabular-nums; font-size: 13px; }
 
-.layout { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 16px; padding: 16px; max-width: 1400px; margin: 0 auto; }
-@media (max-width: 960px) { .layout { grid-template-columns: 1fr; } }
+.layout { display: grid; grid-template-columns: minmax(0, 1fr) 360px; gap: 16px; padding: 16px; max-width: 1400px; margin: 0 auto; }
+@media (max-width: 960px) { .layout { grid-template-columns: minmax(0, 1fr); } }
 .toolbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 8px; }
 .field { display: inline-flex; gap: 6px; align-items: center; color: var(--text-secondary); }
 .canvas-wrap { position: relative; background: var(--surface-1); border: 1px solid var(--border); border-radius: 10px; padding: 8px; }
-canvas { width: 100%; height: auto; display: block; cursor: pointer; touch-action: manipulation; }
+/* keep the board's aspect ratio and fit it in the viewport: width-limited on phones, height-limited on desktops */
+canvas { width: auto; height: auto; max-width: 100%; max-height: calc(100dvh - 150px); margin: 0 auto;
+  display: block; cursor: pointer; touch-action: manipulation; }
+@media (max-width: 600px) {
+  .layout { padding: 8px; gap: 10px; }
+  .canvas-wrap { padding: 4px; }
+  .topbar { padding: 8px 10px; }
+  .toolbar { gap: 6px; flex-wrap: nowrap; overflow-x: auto; white-space: nowrap; padding-bottom: 2px;
+    scrollbar-width: none; }
+  .toolbar button { padding: 5px 9px; }
+  .toolbar select, .toolbar input { padding: 3px 4px; }
+  .brand .muted { display: none; }
+  .score { font-size: 12px; }
+  canvas { max-height: calc(100dvh - 170px); }
+}
 .hint { font-size: 12px; color: var(--text-secondary); min-height: 1.4em; }
 .overlay { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
   background: color-mix(in srgb, var(--surface-1) 78%, transparent); border-radius: 10px; }
@@ -88,3 +102,11 @@ canvas { width: 100%; height: auto; display: block; cursor: pointer; touch-actio
 .menu-item:hover:not(:disabled) { background: var(--surface-2); border-color: var(--border); }
 .menu-item.danger:not(:disabled) { color: var(--danger); font-weight: 600; border-color: transparent; }
 .menu-note { color: var(--text-secondary); font-size: 12px; font-weight: 400; }
+
+/* phones (kept last so it overrides the base rules above): HUD above the board, other side cards below it */
+@media (max-width: 600px) {
+  .side { display: contents; }
+  .hud { order: -1; padding: 6px 10px; }
+  .stat .v { font-size: 16px; }
+  .side > .card:not(.hud) { order: 1; }
+}

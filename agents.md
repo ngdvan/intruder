@@ -40,7 +40,10 @@ python scripts/export_web.py --ckpt runs/RUN/checkpoints/final.pt --out ../docs 
 ```
 
 Configs: `default.yaml` = spec v0.2 benchmark (30 dots). `easy.yaml` = easy curriculum stage (5 dots, 1 guess, pull + track
-tools, binomial archetypes). `nav_t1.yaml` = 30 dots with the Hider nav hint. Rule changes go in new config files.
+tools, binomial archetypes). `nav_t1.yaml` = 30 dots with the Hider nav hint. `mobile.yaml` = the web game: easy tools on a
+10×18 portrait map, crowd sizes 3–11 (`world.n_dots_choices`, see `env/crowd.py`), guesses = ceil(30% of dots), and
+`obs.visit_stats` (2 extra public slot_summary columns). `portrait_mix.yaml` (15×27) is kept only as the record of a stopped run.
+Rule changes go in new config files.
 
 ## 3. Hard rules (from the spec — do not relax)
 
@@ -56,6 +59,9 @@ tools, binomial archetypes). `nav_t1.yaml` = 30 dots with the Hider nav hint. Ru
    the parameters a failing gate names (§12). Record the reason in `log.md`.
 5. **Budgets are operator-chosen.** Do not launch training above the smoke budget (≤ 50k env ticks) unless the user
    chooses the budget. Long runs must checkpoint.
+   **Don't spend the user's tokens while waiting.** Start long jobs in the background and wait for the completion
+   notification. A progress check about once an hour is fine. Don't poll more often (sleep/check loops, re-reading logs,
+   tailing metrics) unless the user asks for progress. Do follow-up work (evaluation, export, commit) after the job finishes.
 6. **Never fabricate results.** Report only numbers produced by code in this repo, with seeds, episode counts and CIs.
    If something was not run, say so. A ~50% self-play win rate alone is not evidence of learning.
 7. **Benchmark claims require gates G1–G5 to pass** on validation seeds 10000–10999. Final-test seeds 20000–21999 are

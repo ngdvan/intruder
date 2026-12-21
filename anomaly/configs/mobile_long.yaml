@@ -1,0 +1,6 @@
+# Long continuation of the mobile.yaml run (user-chosen +2M ticks after runs/mobile_500k). Same rules (identical
+# world/mission/npc/detector/rewards/obs); only the training schedule differs: evals every 250k ticks instead of 125k.
+inherit: mobile.yaml
+train:
+  eval_every_ticks: 250000
+  snapshot_every_ticks: 80000   # pool of 20 snapshots spans 1.6M ticks of history

@@ -29,11 +29,15 @@ def stack_np(obs_list, role: str) -> dict:
 
 
 class Encoder(nn.Module):
-    def __init__(self, static_map: np.ndarray, d_ent=128, n_scalars: int = 9, track: bool = False):
+    N_BASE_SUMMARY = 24  # spec slot_summary width; extra summary columns are appended after it
+
+    def __init__(self, static_map: np.ndarray, d_ent=128, n_scalars: int = 9, track: bool = False,
+                 n_summary: int = 24):
         super().__init__()
         self.track = track
+        self.n_summary = n_summary
         self.register_buffer("static_map", torch.as_tensor(static_map).unsqueeze(0))
-        self.ent = nn.Sequential(nn.Linear(122 + int(track), d_ent), nn.ReLU(), nn.Linear(d_ent, d_ent), nn.ReLU(),
+        self.ent = nn.Sequential(nn.Linear(98 + n_summary + int(track), d_ent), nn.ReLU(), nn.Linear(d_ent, d_ent), nn.ReLU(),
                                  nn.LayerNorm(d_ent))
         c = static_map.shape[0]
         self.conv = nn.Sequential(nn.Conv2d(c, 16, 3, padding=1), nn.ReLU(), nn.Conv2d(16, 16, 3, padding=1),
@@ -41,6 +45,20 @@ class Encoder(nn.Module):
         self.sc = nn.Sequential(nn.Linear(n_scalars, 32), nn.ReLU())
         self.d_ent = d_ent
         self.d_g = 2 * d_ent + 48
+
+    def _load_from_state_dict(self, state_dict, prefix, *args, **kwargs):
+        # The map comes from the config the net was built for, not from the checkpoint: weights carry over between
+        # maps (the conv ends in adaptive pooling, so its parameters do not depend on map size).
+        state_dict[prefix + "static_map"] = self.static_map
+        # Net surgery for added summary features: a checkpoint with a narrower slot_summary gets zero input columns
+        # for the new features (inserted after the old summary), so the loaded net computes exactly the old function.
+        k = prefix + "ent.0.weight"
+        w = state_dict.get(k)
+        if w is not None and w.shape[1] < self.ent[0].in_features:
+            extra = self.ent[0].in_features - w.shape[1]
+            at = 96 + self.N_BASE_SUMMARY
+            state_dict[k] = torch.cat([w[:, :at], w.new_zeros(w.shape[0], extra), w[:, at:]], 1)
+        super()._load_from_state_dict(state_dict, prefix, *args, **kwargs)
 
     def forward(self, o):
         B, N = o["cleared"].shape
@@ -60,10 +78,10 @@ class Encoder(nn.Module):
 class HiderNet(nn.Module):
     role = "hider"
 
-    def __init__(self, static_map, nav: bool = False, n_scalars: int = 9, track: bool = False):
+    def __init__(self, static_map, nav: bool = False, n_scalars: int = 9, track: bool = False, n_summary: int = 24):
         super().__init__()
         self.nav = nav  # labelled variant: consume the private `nav` hint (log.md 2026-12-20)
-        self.enc = Encoder(static_map, n_scalars=n_scalars, track=track)
+        self.enc = Encoder(static_map, n_scalars=n_scalars, track=track, n_summary=n_summary)
         self.priv = nn.Sequential(nn.Linear(18 + 4 + 1 + 1 + (10 if nav else 0), 32), nn.ReLU())
         d = self.enc.d_ent + self.enc.d_g + 32
         self.pi = nn.Sequential(nn.Linear(d, 256), nn.ReLU(), nn.Linear(256, 9))
@@ -85,7 +103,7 @@ class HiderNet(nn.Module):
 class DetectorNet(nn.Module):
     role = "detector"
 
-    def __init__(self, static_map, layout=None, n_scalars: int = 9):
+    def __init__(self, static_map, layout=None, n_scalars: int = 9, n_summary: int = 24):
         super().__init__()
         from ..env.actions import ACCUSE, TRACK
         if layout is None:  # spec v0.2 default layout
@@ -96,7 +114,7 @@ class DetectorNet(nn.Module):
         self.n = layout.n
         self.kinds = [k for k, _ in layout.segments]
         self.sizes = [z for _, z in layout.segments]
-        self.enc = Encoder(static_map, n_scalars=n_scalars, track=layout.track)
+        self.enc = Encoder(static_map, n_scalars=n_scalars, track=layout.track, n_summary=n_summary)
         dg, de = self.enc.d_g, self.enc.d_ent
         self.type_head = nn.Linear(dg, 1 + len(self.kinds))
         heads = {}
@@ -119,7 +137,7 @@ class DetectorNet(nn.Module):
 
     def forward(self, o, mask):
         e, g = self.enc(o)
-        B, N, _ = e.shape
+        B, N, _ = e.shape  # N may differ from layout.n: every per-dot segment is sized by the observation
         eg = None
         logits = []
         for k in self.kinds:
@@ -129,7 +147,8 @@ class DetectorNet(nn.Module):
                 logits.append(self.heads[k](eg).squeeze(-1))
             else:
                 logits.append(self.heads[k](g))
-        dist = FactorizedDetectorDist(self.type_head(g), logits, mask, self.sizes, self.n)
+        sizes = [N if k in self._entity_kinds else z for k, z in zip(self.kinds, self.sizes)]
+        dist = FactorizedDetectorDist(self.type_head(g), logits, mask, sizes, N)
         return dist, self.v(g).squeeze(-1)
 
 
@@ -161,10 +180,11 @@ def make_net(role: str, geom, nav: bool | None = None, cfg: dict | None = None):
         cfg = load_config()
     if nav is None:
         nav = nav_enabled(cfg)
+    from ..env.observations import summary_width
     layout = DetectorActions(cfg)
     if role == "hider":
-        return HiderNet(geom.static_map, nav=nav, n_scalars=n_scalars(cfg), track=layout.track)
-    return DetectorNet(geom.static_map, layout, n_scalars=n_scalars(cfg))
+        return HiderNet(geom.static_map, nav=nav, n_scalars=n_scalars(cfg), track=layout.track, n_summary=summary_width(cfg))
+    return DetectorNet(geom.static_map, layout, n_scalars=n_scalars(cfg), n_summary=summary_width(cfg))
 
 
 class TorchPolicy:
@@ -179,11 +199,13 @@ class TorchPolicy:
         from ..env.geometry import Geometry
         ck = torch.load(path, map_location="cpu", weights_only=True)
         sd = upgrade_state_dict(ck["models"][role])
-        if ck.get("config_yaml"):  # architecture follows the config the checkpoint was trained with
+        geom = Geometry(cfg)  # the map of the config being played
+        arch = cfg
+        if ck.get("config_yaml"):  # architecture (tools / scalars) follows the config the checkpoint was trained with
             import yaml
-            cfg = yaml.safe_load(ck["config_yaml"])
+            arch = yaml.safe_load(ck["config_yaml"])
         nav = role == "hider" and sd["priv.0.weight"].shape[1] == 34  # architecture variant inferred from weights
-        net = make_net(role, Geometry(cfg), nav=nav, cfg=cfg)
+        net = make_net(role, geom, nav=nav, cfg=arch)
         net.load_state_dict(sd)
         return cls(net, role, deterministic)
 

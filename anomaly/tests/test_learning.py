@@ -80,9 +80,11 @@ def test_frozen_transitions_excluded(tiny_cfg, tmp_path):
     tr.matchup = [CC] * tr.N
     buf, dones, last, outcomes = tr.collect()
     # rebuild per-step matchup ids from learn flags: hider learns unless Hpool_vs_d, detector unless h_vs_Dpool
-    assert not (~buf["hider"]["learn"] & ~buf["detector"]["learn"]).any()
-    bh = tr._batch(buf["hider"], dones, last["hider"])
-    assert len(bh["action"]) == int(buf["hider"]["learn"].sum())
+    assert len(tr.groups) == 1  # single crowd size: one group of all envs
+    bH, bD = buf["hider"][0], buf["detector"][0]
+    assert not (~bH["learn"] & ~bD["learn"]).any()
+    bh = tr._batch(bH, dones, last["hider"][0])
+    assert len(bh["action"]) == int(bH["learn"].sum())
 
 
 def test_observe_bias_init(cfg, geom):

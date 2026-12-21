@@ -8,13 +8,13 @@ progress are added in the terminal `reveal` block only.
 """
 from __future__ import annotations
 
-import copy
 import io
 import json
 
 import numpy as np
 
 from .actions import ACCUSE, OBSERVE, PULL, PUSH, TRACK
+from .crowd import config_for_dots, guesses_for  # noqa: F401  (guesses_for re-exported for old callers)
 from .geometry import Geometry
 from .world import World
 
@@ -61,12 +61,6 @@ class NumpyHider:
         return p / p.sum()
 
 
-def guesses_for(n_dots: int) -> int:
-    """Accusations allowed in the web game: 30% of all dots, rounded up, clamped to 1..5.
-    Integer form of ceil(0.3 * n) (0.3 * 10 is 3.0000000000000004 in floating point)."""
-    return max(1, min(5, (3 * int(n_dots) + 9) // 10))
-
-
 class Game:
     def __init__(self, cfg: dict, weights_npz: bytes):
         self.base_cfg = cfg
@@ -84,10 +78,8 @@ class Game:
         """Change the crowd size (n_npc NPCs + 1 Hider). The Hider net is permutation-equivariant over dots, so the
         same weights run for any count; NPC archetypes are sampled independently (binomial), keeping dots exchangeable."""
         n_npc = int(max(1, min(int(n_npc), 20)))
-        cfg = copy.deepcopy(self.base_cfg)
-        cfg["world"]["n_dots"] = n_npc + 1
-        cfg["npc"]["archetype_sampling"] = "binomial"
-        cfg["detector"]["guesses"] = guesses_for(n_npc + 1)
+        cfg = config_for_dots(self.base_cfg, n_npc + 1)
+        cfg["detector"]["guesses"] = guesses_for(n_npc + 1)  # web rule, whatever the exported config says
         self._build(cfg)
         return self.geometry_json()
 

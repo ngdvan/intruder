@@ -12,6 +12,7 @@ from ..agents.league import Pool
 from ..agents.models import make_net, nav_enabled, stack_np, upgrade_state_dict
 from ..agents.ppo import gae, ppo_update
 from ..config import config_hash
+from ..env.crowd import config_for_dots, crowd_sizes
 from ..env.game import AnomalyEnv
 from ..env.geometry import Geometry
 from ..evaluation.evaluate import replay_rules
@@ -43,7 +44,13 @@ class Trainer:
         self.ep_counter = 0
         self.last_snapshot_tick = 0
         self.N, self.L = int(self.ct["n_envs"]), int(self.ct["rollout_len"])
-        self.envs = [AnomalyEnv(cfg, self.geom) for _ in range(self.N)]
+        # Crowd sizes: env i plays sizes[i % len(sizes)] for the whole run. Envs of one size form a group (their
+        # observations stack); a single size is one group of all envs, i.e. the original trainer.
+        sizes = crowd_sizes(cfg)
+        self.env_cfgs = [cfg if len(sizes) == 1 else config_for_dots(cfg, sizes[i % len(sizes)]) for i in range(self.N)]
+        self.envs = [AnomalyEnv(c, self.geom) for c in self.env_cfgs]
+        self.env_n = [int(c["world"]["n_dots"]) for c in self.env_cfgs]
+        self.groups = [[i for i in range(self.N) if self.env_n[i] == n] for n in sorted(set(self.env_n))]
         if init:
             self._load_init(init)
         os.makedirs(os.path.join(run_dir, "checkpoints"), exist_ok=True)
@@ -52,12 +59,19 @@ class Trainer:
     # ------------------------------------------------------------------ init / resume
     def _load_init(self, path):
         ck = load_checkpoint(path)
+        reshaped = False  # net surgery (added inputs) changed a parameter shape
         for role, net in (("hider", self.H), ("detector", self.D)):
             if role in ck["models"]:
-                net.load_state_dict(upgrade_state_dict(ck["models"][role]))
+                sd = upgrade_state_dict(ck["models"][role])
+                own = net.state_dict()
+                reshaped |= any(k in own and v.shape != own[k].shape for k, v in sd.items() if "static_map" not in k)
+                net.load_state_dict(sd)
         if "optims" in ck and "iteration" in ck and ck.get("resume", True) and "pools" in ck:
-            self.opt_h.load_state_dict(ck["optims"]["hider"])
-            self.opt_d.load_state_dict(ck["optims"]["detector"])
+            if reshaped:
+                self.log("input width changed (net surgery): optimizer state reset, everything else resumed")
+            else:
+                self.opt_h.load_state_dict(ck["optims"]["hider"])
+                self.opt_d.load_state_dict(ck["optims"]["detector"])
             self.iteration, self.ticks = ck["iteration"], ck["ticks"]
             self.ep_counter, self.last_snapshot_tick = ck["episodes"], ck["last_snapshot_tick"]
             self.pool_h.load(ck["pools"]["hider"], lambda: make_net("hider", self.geom, nav=self.nav, cfg=self.cfg))
@@ -86,9 +100,9 @@ class Trainer:
         obs, _ = self.envs[i].reset(seed)
         self.matchup[i], self.opp[i] = self._sample_matchup()
         if i == 0:  # env 0 is recorded for the live viewer (cheap: positions + public events only)
-            self.live_rec = ReplayRecorder(config_hash(self.cfg), self.geom, seed,
+            self.live_rec = ReplayRecorder(config_hash(self.env_cfgs[0]), self.geom, seed,
                                            {"hider": f"live H ({self.matchup[0]})", "detector": "live D"},
-                                           replay_rules(self.cfg))
+                                           replay_rules(self.env_cfgs[0]))
             self.live_rec.start(self.envs[0].world)
         return obs
 
@@ -100,45 +114,51 @@ class Trainer:
             self.matchup = [CC] * N
             self.opp = [-1] * N
             self.cur_obs = [self._reset_env(i) for i in range(N)]
-        buf = {r: {"obs": [], "mask": [], "action": np.zeros((L, N), np.int64), "logp": np.zeros((L, N), np.float32),
-                   "value": np.zeros((L, N), np.float32), "reward": np.zeros((L, N), np.float32),
-                   "learn": np.zeros((L, N), bool)} for r in ("hider", "detector")}
+        buf = {r: [{"obs": [], "mask": [], "action": np.zeros((L, len(gi)), np.int64),
+                    "logp": np.zeros((L, len(gi)), np.float32), "value": np.zeros((L, len(gi)), np.float32),
+                    "reward": np.zeros((L, len(gi)), np.float32), "learn": np.zeros((L, len(gi)), bool)}
+                   for gi in self.groups] for r in ("hider", "detector")}
         dones = np.zeros((L, N), np.float32)
+        rewards = {r: np.zeros((L, N), np.float32) for r in ("hider", "detector")}
         outcomes = []
         for t in range(L):
             acts = {}
             for role, net, pool, opp_tag in (("hider", self.H, self.pool_h, DPOOL), ("detector", self.D, self.pool_d, HPOOL)):
-                o_np = stack_np([ob[role]["observation"] for ob in self.cur_obs], role)
-                m_np = np.stack([ob[role]["action_mask"] for ob in self.cur_obs])
-                o_t = {k: torch.as_tensor(v) for k, v in o_np.items()}
-                m_t = torch.as_tensor(m_np)
-                dist, v = net(o_t, m_t)
-                a = dist.sample(self.gen)
-                lp = dist.log_prob(a)
-                a = a.numpy().copy()
-                # envs where this role is played by a frozen pool snapshot
-                frozen = [i for i in range(N) if self.matchup[i] == opp_tag]
-                for k in sorted(set(self.opp[i] for i in frozen)):
-                    idx = [i for i in frozen if self.opp[i] == k]
-                    sub = {kk: vv[idx] for kk, vv in o_t.items()}
-                    d2, _ = pool.entries[k]["net"](sub, m_t[idx])
-                    a[idx] = d2.sample(self.gen).numpy()
-                b = buf[role]
-                b["obs"].append(o_np); b["mask"].append(m_np)
-                b["action"][t] = a; b["logp"][t] = lp.numpy(); b["value"][t] = v.numpy()
-                b["learn"][t] = [self.matchup[i] != opp_tag for i in range(N)]
-                acts[role] = a
+                a_all = np.zeros(N, np.int64)
+                for g, gidx in enumerate(self.groups):
+                    o_np = stack_np([self.cur_obs[i][role]["observation"] for i in gidx], role)
+                    m_np = np.stack([self.cur_obs[i][role]["action_mask"] for i in gidx])
+                    o_t = {k: torch.as_tensor(v) for k, v in o_np.items()}
+                    m_t = torch.as_tensor(m_np)
+                    dist, v = net(o_t, m_t)
+                    a = dist.sample(self.gen)
+                    lp = dist.log_prob(a)
+                    a = a.numpy().copy()
+                    # envs (positions within the group) where this role is played by a frozen pool snapshot
+                    frozen = [j for j, i in enumerate(gidx) if self.matchup[i] == opp_tag]
+                    for k in sorted(set(self.opp[gidx[j]] for j in frozen)):
+                        sel = [j for j in frozen if self.opp[gidx[j]] == k]
+                        sub = {kk: vv[sel] for kk, vv in o_t.items()}
+                        d2, _ = pool.entries[k]["net"](sub, m_t[sel])
+                        a[sel] = d2.sample(self.gen).numpy()
+                    b = buf[role][g]
+                    b["obs"].append(o_np); b["mask"].append(m_np)
+                    b["action"][t] = a; b["logp"][t] = lp.numpy(); b["value"][t] = v.numpy()
+                    b["learn"][t] = [self.matchup[i] != opp_tag for i in gidx]
+                    a_all[gidx] = a
+                acts[role] = a_all
             for i, env in enumerate(self.envs):
                 t_env = env.world.t
                 obs, rew, term, _, info = env.step({"hider": int(acts["hider"][i]), "detector": int(acts["detector"][i])})
                 if i == 0:
                     self.live_rec.tick(env.world, t_env)
-                buf["hider"]["reward"][t, i] = rew["hider"]
-                buf["detector"]["reward"][t, i] = rew["detector"]
+                rewards["hider"][t, i] = rew["hider"]
+                rewards["detector"][t, i] = rew["detector"]
                 if term["hider"]:
                     dones[t, i] = 1.0
                     w = env.world
-                    outcomes.append((self.matchup[i], w.outcome, w.progress, w.n_accusations, len(w.pub.pulses)))
+                    outcomes.append((self.matchup[i], w.outcome, w.progress, w.n_accusations, len(w.pub.pulses),
+                                     self.env_n[i]))
                     if i == 0:
                         self.live_rec.finish(w)
                         self.live_rec.data["live"] = {"episode": self.ep_counter, "ticks": self.ticks + (t + 1) * N,
@@ -150,9 +170,13 @@ class Trainer:
                     self.cur_obs[i] = obs
         last = {}
         for role, net in (("hider", self.H), ("detector", self.D)):
-            o_t = {k: torch.as_tensor(v) for k, v in stack_np([ob[role]["observation"] for ob in self.cur_obs], role).items()}
-            m_t = torch.as_tensor(np.stack([ob[role]["action_mask"] for ob in self.cur_obs]))
-            last[role] = net(o_t, m_t)[1].numpy()
+            last[role] = []
+            for g, gidx in enumerate(self.groups):
+                buf[role][g]["reward"] = rewards[role][:, gidx]
+                o_t = {k: torch.as_tensor(v) for k, v in
+                       stack_np([self.cur_obs[i][role]["observation"] for i in gidx], role).items()}
+                m_t = torch.as_tensor(np.stack([self.cur_obs[i][role]["action_mask"] for i in gidx]))
+                last[role].append(net(o_t, m_t)[1].numpy())
         self.ticks += N * L
         return buf, dones, last, outcomes
 
@@ -184,7 +208,8 @@ class Trainer:
                 rec = {"type": "iter", "iteration": self.iteration, "ticks": self.ticks}
                 for role, net, opt, lr0 in (("hider", self.H, self.opt_h, self.ct["lr_h"]),
                                             ("detector", self.D, self.opt_d, self.ct["lr_d"])):
-                    batch = self._batch(buf[role], dones, last[role])
+                    batch = [self._batch(buf[role][g], dones[:, gidx], last[role][g]) for g, gidx in enumerate(self.groups)]
+                    batch = batch[0] if len(batch) == 1 else batch
                     st = ppo_update(net, opt, batch, self.ct, role, self.lr_at(lr0, total_ticks), self.rng)
                     rec[role] = st
                 rec["episodes"] = len(outcomes)
@@ -200,6 +225,14 @@ class Trainer:
                             "accusations": float(np.mean([o[3] for o in oc])),
                             "pulses": float(np.mean([o[4] for o in oc])),
                         }
+                if len(self.groups) > 1:  # current-vs-current outcomes per crowd size
+                    rec["cc_by_dots"] = {}
+                    for n in sorted(set(self.env_n)):
+                        oc = [o for o in outcomes if o[0] == CC and o[5] == n]
+                        if oc:
+                            rec["cc_by_dots"][str(n)] = {
+                                "n": len(oc), "extracted": sum(o[1] == "EXTRACTED" for o in oc) / len(oc),
+                                "detected": sum(o[1] == "DETECTED" for o in oc) / len(oc)}
                 rec["pool_sizes"] = [len(self.pool_h), len(self.pool_d)]
                 rec["time_collect_s"] = round(t1 - t0, 2)
                 rec["time_update_s"] = round(time.time() - t1, 2)

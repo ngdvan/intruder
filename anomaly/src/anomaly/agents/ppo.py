@@ -26,19 +26,49 @@ def explained_variance(y_pred, y):
     return float("nan") if vy == 0 else float(1 - np.var(y - y_pred) / vy)
 
 
-def ppo_update(net: nn.Module, opt, batch: dict, cfg_t: dict, role: str, lr: float, gen: np.random.Generator):
-    """batch: obs (dict of np arrays, first dim M), mask, action, logp, value, adv, ret."""
+def _group_loss(net, g, idx, cfg_t, role, clip):
+    """PPO loss terms on rows `idx` of one group (all rows of a group share the crowd size)."""
+    o = {k: v[idx] for k, v in g["obs"].items()}
+    dist, v = net(o, g["mask"][idx])
+    lp = dist.log_prob(g["action"][idx])
+    old = g["logp"][idx]
+    ratio = torch.exp(lp - old)
+    a = g["adv"][idx]
+    pg = -torch.min(ratio * a, torch.clamp(ratio, 1 - clip, 1 + clip) * a).mean()
+    vl = 0.5 * ((g["ret"][idx] - v) ** 2).mean()
+    out = {"pg": pg, "vl": vl}
+    if role == "detector":
+        ht, htg = dist.entropy_parts()
+        out["ent_loss"] = cfg_t["ent_d_type"] * ht.mean() + cfg_t["ent_d_target"] * htg.mean()
+        out["ht"], out["htg"], out["ent"] = ht.mean(), htg.mean(), (ht + htg).mean()
+    else:
+        ent = dist.entropy().mean()
+        out["ent_loss"], out["ent"] = cfg_t["ent_h"] * ent, ent
+    with torch.no_grad():
+        lr_ = lp - old
+        out["kl"] = ((torch.exp(lr_) - 1) - lr_).mean()
+        out["clip_frac"] = ((ratio - 1).abs() > clip).float().mean()
+    return out
+
+
+def ppo_update(net: nn.Module, opt, batch, cfg_t: dict, role: str, lr: float, gen: np.random.Generator):
+    """batch: dict with obs (dict of np arrays, first dim M), mask, action, logp, value, adv, ret — or a list of such
+    dicts, one per crowd size (observation widths differ between groups). With groups, every minibatch takes a
+    proportional share of every group and the loss is the size-weighted mean, so each gradient step sees all sizes.
+    A single group reproduces the original one-batch update exactly."""
     for g in opt.param_groups:
         g["lr"] = lr
-    M = len(batch["action"])
+    groups = [batch] if isinstance(batch, dict) else [b for b in batch if len(b["action"])]
+    M = sum(len(b["action"]) for b in groups)
     stats = {"transitions": M}
     if M == 0:
         return stats
-    adv = batch["adv"]
-    adv = (adv - adv.mean()) / (adv.std() + 1e-8)
+    adv_all = np.concatenate([b["adv"] for b in groups])
+    mu, sd = adv_all.mean(), adv_all.std() + 1e-8  # one normalization over all groups
     T = lambda x: torch.as_tensor(x)
-    obs = {k: T(v) for k, v in batch["obs"].items()}
-    mask, act, old_lp, ret, adv_t = T(batch["mask"]), T(batch["action"]), T(batch["logp"]), T(batch["ret"]), T(adv)
+    G = [{"obs": {k: T(v) for k, v in b["obs"].items()}, "mask": T(b["mask"]), "action": T(b["action"]),
+          "logp": T(b["logp"]), "ret": T(b["ret"]), "adv": T((b["adv"] - mu) / sd), "M": len(b["action"])}
+         for b in groups]
     mb = int(cfg_t["minibatch"])
     clip = float(cfg_t["clip"])
     logs = {k: [] for k in ["policy_loss", "value_loss", "entropy", "entropy_type", "entropy_target", "approx_kl",
@@ -46,35 +76,33 @@ def ppo_update(net: nn.Module, opt, batch: dict, cfg_t: dict, role: str, lr: flo
     stop = False
     epochs_done = 0
     for _ in range(int(cfg_t["epochs"])):
-        perm = gen.permutation(M)
-        for s in range(0, M, mb):
-            idx = torch.as_tensor(perm[s : s + mb])
-            o = {k: v[idx] for k, v in obs.items()}
-            dist, v = net(o, mask[idx])
-            lp = dist.log_prob(act[idx])
-            ratio = torch.exp(lp - old_lp[idx])
-            a = adv_t[idx]
-            pg = -torch.min(ratio * a, torch.clamp(ratio, 1 - clip, 1 + clip) * a).mean()
-            vl = 0.5 * ((ret[idx] - v) ** 2).mean()
-            if role == "detector":
-                ht, htg = dist.entropy_parts()
-                ent_loss = cfg_t["ent_d_type"] * ht.mean() + cfg_t["ent_d_target"] * htg.mean()
-                logs["entropy_type"].append(float(ht.mean().detach())); logs["entropy_target"].append(float(htg.mean().detach()))
-                ent = ht + htg
-            else:
-                ent = dist.entropy()
-                ent_loss = cfg_t["ent_h"] * ent.mean()
-            loss = pg + cfg_t["vf_coef"] * vl - ent_loss
+        if len(G) == 1:
+            perm = gen.permutation(M)
+            steps = [[perm[s : s + mb]] for s in range(0, M, mb)]
+        else:
+            K = -(-M // mb)
+            split = [np.array_split(gen.permutation(g["M"]), K) for g in G]
+            steps = [[split[gi][k] for gi in range(len(G))] for k in range(K)]
+        for parts in steps:
+            tot = sum(len(ix) for ix in parts)
+            acc = {}
+            for g, ix in zip(G, parts):
+                if len(ix) == 0:
+                    continue
+                w = len(ix) / tot
+                for k, v in _group_loss(net, g, torch.as_tensor(ix), cfg_t, role, clip).items():
+                    acc[k] = acc.get(k, 0.0) + w * v
+            loss = acc["pg"] + cfg_t["vf_coef"] * acc["vl"] - acc["ent_loss"]
             opt.zero_grad()
             loss.backward()
             gn = nn.utils.clip_grad_norm_(net.parameters(), cfg_t["max_grad_norm"])
             opt.step()
-            with torch.no_grad():
-                lr_ = lp - old_lp[idx]
-                kl = float(((torch.exp(lr_) - 1) - lr_).mean())
-            logs["policy_loss"].append(float(pg.detach())); logs["value_loss"].append(float(vl.detach()))
-            logs["entropy"].append(float(ent.mean().detach())); logs["approx_kl"].append(kl)
-            logs["clip_frac"].append(float(((ratio - 1).abs() > clip).float().mean()))
+            kl = float(acc["kl"])
+            if role == "detector":
+                logs["entropy_type"].append(float(acc["ht"].detach())); logs["entropy_target"].append(float(acc["htg"].detach()))
+            logs["policy_loss"].append(float(acc["pg"].detach())); logs["value_loss"].append(float(acc["vl"].detach()))
+            logs["entropy"].append(float(acc["ent"].detach())); logs["approx_kl"].append(kl)
+            logs["clip_frac"].append(float(acc["clip_frac"]))
             logs["grad_norm"].append(float(gn))
             if kl > cfg_t["target_kl"]:
                 stop = True
@@ -87,7 +115,8 @@ def ppo_update(net: nn.Module, opt, batch: dict, cfg_t: dict, role: str, lr: flo
             stats[k] = float(np.mean(v))
     stats["epochs_done"] = epochs_done
     stats["early_stop"] = stop
-    stats["explained_variance"] = explained_variance(batch["value"], batch["ret"])
+    stats["explained_variance"] = explained_variance(np.concatenate([b["value"] for b in groups]),
+                                                     np.concatenate([b["ret"] for b in groups]))
     stats["lr"] = lr
     for k, v in stats.items():
         if isinstance(v, float) and not np.isfinite(v) and k != "explained_variance":

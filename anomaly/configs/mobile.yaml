@@ -1,0 +1,29 @@
+# MOBILE (rules variant for the web game, NOT the spec v0.2 benchmark).
+# Easy-stage tools (pull pulses, tracking) on a small 10x18 portrait map (~9:16, big cells on a vertical phone screen),
+# trained on every crowd size the web game offers: 3..11 dots (2..10 NPCs + Hider).
+# Replaces configs/portrait_mix.yaml (15x27), whose run was stopped at 512k ticks when the map changed (log.md).
+inherit: easy.yaml
+world:
+  width: 10
+  height: 18                # 180 cells (default map: 24x18 = 432)
+  # point-symmetric under (x, y) -> (9-x, 17-y): A<->F, B<->E, C<->D
+  obstacles: [[3, 5, 4, 4], [4, 6, 13, 13], [4, 5, 8, 9], [7, 8, 6, 6], [1, 2, 11, 11]]   # x0,x1,y0,y1 inclusive
+  stations: {A: [1, 1], B: [8, 3], C: [2, 7], D: [7, 10], E: [1, 14], F: [8, 16]}
+  n_dots: 5                 # base size (replays, single-size tools); training uses n_dots_choices
+  n_dots_choices: [3, 4, 5, 6, 7, 8, 9, 10, 11]
+detector:
+  guesses: 2                # = guesses_for(5); per crowd size: guesses_rule
+  guesses_rule: ceil30      # ceil(30% of dots), clamped to 1..5 (same rule as the web game)
+  pulse_grid: [4, 9]        # still 36 centers -> Detector push/pull heads keep their shape
+  pulse_origin: [0, 1]
+  pulse_step: [3, 2]        # centers x = 0,3,6,9; y = 1,3,...,17
+  pulse_radius_cheb: 2      # 5x5 area (default 7x7 would cover 70% of the map's width)
+train:
+  n_envs: 36                # 4 envs per crowd size
+  eval_dots: [3, 7, 11]
+  eval_episodes: 100        # per size
+  eval_every_ticks: 125000
+mission:
+  extraction_ticks: 5       # survive 5 ticks after the 3rd station (default 15: the long run-out made the Hider obvious)
+obs:
+  visit_stats: true         # slot_summary += [total station visits / 12, distinct stations / 6] for every dot (public)

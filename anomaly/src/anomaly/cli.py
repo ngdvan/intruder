@@ -133,22 +133,29 @@ def cmd_warmstart(a):
 
 
 def _make_eval_fn(cfg, episodes, workers, log):
+    from .env.crowd import config_for_dots, crowd_sizes
     from .evaluation.evaluate import evaluate, summarize
+
+    sizes = crowd_sizes(cfg)
+    # one size: evaluate the config as is (keys unchanged); several: evaluate at train.eval_dots, keys suffixed @n
+    variants = [("", cfg)] if len(sizes) == 1 else \
+        [(f"@{n}", config_for_dots(cfg, n)) for n in cfg["train"].get("eval_dots") or [sizes[0], sizes[-1]]]
 
     def fn(ckpt):
         seeds = range(10000, 10000 + episodes)
         out = {}
-        for h, d in [(ckpt, "passive"), (ckpt, "heuristic"), ("greedy", ckpt), ("mixed", ckpt),
-                     ("npc_clone", ckpt), (ckpt, ckpt)]:
-            key = f"{'H' if h == ckpt else h}_vs_{'D' if d == ckpt else d}"
-            s = summarize(evaluate(cfg, h, d, seeds, workers))
-            out[key] = {"extracted": s["P_extracted"], "detected": s["P_detected"],
-                        "failed": s["P_mission_failed"], "acc_per_ep": s["accusations_per_ep"],
-                        "pulses_per_ep": s["pulses_per_ep"], "pulls_per_ep": s["pulls_per_ep"],
-                        "tracks_per_ep": s["tracks_per_ep"]}
-            log(f"  eval {key:22s} ext {s['P_extracted'][0]:.3f} det {s['P_detected'][0]:.3f} "
-                f"acc/ep {s['accusations_per_ep']:.2f} pulses/ep {s['pulses_per_ep']:.2f} "
-                f"(pull {s['pulls_per_ep']:.2f}) tracks/ep {s['tracks_per_ep']:.2f}")
+        for suffix, c in variants:
+            for h, d in [(ckpt, "passive"), (ckpt, "heuristic"), ("greedy", ckpt), ("mixed", ckpt),
+                         ("npc_clone", ckpt), (ckpt, ckpt)]:
+                key = f"{'H' if h == ckpt else h}_vs_{'D' if d == ckpt else d}{suffix}"
+                s = summarize(evaluate(c, h, d, seeds, workers))
+                out[key] = {"extracted": s["P_extracted"], "detected": s["P_detected"],
+                            "failed": s["P_mission_failed"], "acc_per_ep": s["accusations_per_ep"],
+                            "pulses_per_ep": s["pulses_per_ep"], "pulls_per_ep": s["pulls_per_ep"],
+                            "tracks_per_ep": s["tracks_per_ep"]}
+                log(f"  eval {key:26s} ext {s['P_extracted'][0]:.3f} det {s['P_detected'][0]:.3f} "
+                    f"acc/ep {s['accusations_per_ep']:.2f} pulses/ep {s['pulses_per_ep']:.2f} "
+                    f"(pull {s['pulls_per_ep']:.2f}) tracks/ep {s['tracks_per_ep']:.2f}")
         return out
     return fn
 

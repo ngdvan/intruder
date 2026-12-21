@@ -1,7 +1,7 @@
 /* Original pixel art for the ANOMALY play page, generated in code (no external assets).
    License: CC0 / public domain — written for this project.
 
-   The scene is drawn at 10 px per grid cell into a 240x180 buffer and scaled up with smoothing off. */
+   The scene is drawn at 10 px per grid cell (W*10 x H*10 buffer) and scaled up with smoothing off. */
 "use strict";
 
 const PX = (() => {
@@ -18,6 +18,90 @@ const PX = (() => {
     const ch = (v) => Math.max(0, Math.min(255, Math.round(f >= 1 ? v + (255 - v) * (f - 1) : v * f)));
     return "#" + [n >> 16, (n >> 8) & 255, n & 255].map((v) => ch(v).toString(16).padStart(2, "0")).join("");
   };
+
+
+  /* ---------------------------------------------------------------- station landmarks (12x12; k = outline) */
+  const STATION_ART = {
+    A: { title: "Fountain", pal: { s: "#d9d3c7", S: "#a39d91", w: "#4aa3df", W: "#d8f1ff", b: "#2f7fbf" }, grid: [
+      "....W..W....",
+      ".....WW.....",
+      "....W.bW....",
+      ".....SS.....",
+      ".kkkkkkkkkk.",
+      "kssssssssssk",
+      "kSwwWwwwbwSk",
+      "kSwbwwwWwwSk",
+      "kSwWwwbwwwSk",
+      "kssssssssssk",
+      ".kSSSSSSSSk.",
+      "..kkkkkkkk.."] },
+    B: { title: "Café", pal: { r: "#d64545", w: "#f4efe6", p: "#6b4a2e", t: "#b07d4f", T: "#7d5533", c: "#ffffff" }, grid: [
+      "...kkkkkk...",
+      "..krwrwrwrk.",
+      ".krwrwrwrwrk",
+      "kkkkkkkkkkkk",
+      ".....pp.....",
+      ".....pp.....",
+      "..c..pp..c..",
+      ".kttttttttk.",
+      ".kTTTTTTTTk.",
+      "..kp....pk..",
+      "..kp....pk..",
+      "...k....k..."] },
+    C: { title: "Newsstand", pal: { g: "#2f8f5b", G: "#226b43", b: "#8b5e34", i: "#2a2622", y: "#f2c94c", n: "#efebe0", m: "#6b4a2e" }, grid: [
+      ".kkkkkkkkkk.",
+      "kggGggGggGgk",
+      "kGGGGGGGGGGk",
+      ".kbbbbbbbbk.",
+      ".kbiiiiiibk.",
+      ".kbiynniybk.",
+      ".kbiiiiiibk.",
+      ".kmmmmmmmmk.",
+      ".knnynnynnk.",
+      ".kbbbbbbbbk.",
+      ".kbkkkkkkbk.",
+      ".kk......kk."] },
+    D: { title: "Statue", pal: { a: "#7fa79a", A: "#5b8174", y: "#f2c94c", p: "#ddd7cb", P: "#a59f93" }, grid: [
+      "........y...",
+      ".......kyk..",
+      ".....kk.ak..",
+      "....kaakak..",
+      "....kaAak...",
+      "...kaaAak...",
+      "...kaAAak...",
+      "...kaAAak...",
+      "...kaakak...",
+      ".kkkkkkkkkk.",
+      ".kppppppppk.",
+      ".kPPPPPPPPk."] },
+    E: { title: "Bus Stop", pal: { r: "#3d5a80", l: "#a9d6e5", n: "#8b5a2b", N: "#5f3d1d", b: "#257de0", w: "#ffffff" }, grid: [
+      "kkkkkkkkkkbb",
+      "krrrrrrrrkbw",
+      "kkkkkkkkkkbb",
+      "kllllllllk.k",
+      "kl.ll.ll.k.k",
+      "kllllllllk.k",
+      "kl..l..llk.k",
+      "knnnnnnnnk.k",
+      "kNNNNNNNNk.k",
+      "kk......kk.k",
+      "k........k.k",
+      "k........k.k"] },
+    F: { title: "Ice Cream", pal: { p: "#f48fb1", y: "#ffe082", w: "#fffaf0", c: "#ee7fac", m: "#8fd3b6", C: "#c98b4f", o: "#3a3a3a" }, grid: [
+      "...kkkkkk...",
+      "..kpypypyk..",
+      ".kpypypypyk.",
+      "kkkkkkkkkkkk",
+      ".....kk.....",
+      ".kkkkkkkkkk.",
+      ".kwcwwmwwyk.",
+      ".kwCwwCwwCk.",
+      ".kwwwwwwwwk.",
+      ".kkkkkkkkkk.",
+      "..kok..kok..",
+      "...k....k..."] },
+  };
+  Object.values(STATION_ART).forEach((a) => console.assert(a.grid.length === 12 && a.grid.every((r) => r.length === 12), a.title));
 
   /* ---------------------------------------------------------------- scene: plaza, hedge planters, station pads */
   function buildScene(geo) {
@@ -67,19 +151,20 @@ const PX = (() => {
       if (!rt) { g.fillStyle = rim; g.fillRect(X + P - 2, Y + (up ? 0 : 1), 1, P - (up ? 0 : 1) - (dn ? 0 : 1)); g.fillStyle = lo; g.fillRect(X + P - 1, Y, 1, P); }
     });
 
-    // station pads: metal ring, glowing amber core, halo on the paving
-    Object.values(geo.stations).forEach(([x, y]) => {
+    // stations: a soft amber pad on the paving, then the landmark's own pixel art (12x12, overhangs the cell by 1 px)
+    Object.entries(geo.stations).forEach(([name, [x, y]]) => {
       const cx = x * P + 4.5, cy = y * P + 4.5;
-      for (let j = -1; j <= P; j++) for (let i = -1; i <= P; i++) {
+      for (let j = -2; j <= P + 1; j++) for (let i = -2; i <= P + 1; i++) {
         const d = Math.hypot(x * P + i - cx, y * P + j - cy);
-        let c = null;
-        if (d <= 1.6) c = "#fff1b8";
-        else if (d <= 2.6) c = "#ffd25e";
-        else if (d <= 3.4) c = "#f2a600";
-        else if (d <= 4.4) c = d <= 3.9 ? "#3d3d46" : "#5c5c68";
-        else if (d <= 5.6) { g.fillStyle = "rgba(242,166,0,0.22)"; g.fillRect(x * P + i, y * P + j, 1, 1); }
-        if (c) px(x * P + i, y * P + j, c);
+        if (d <= 6.4) { g.fillStyle = d <= 5.2 ? "rgba(255,196,64,0.30)" : "rgba(255,196,64,0.14)"; g.fillRect(x * P + i, y * P + j, 1, 1); }
       }
+      const art = STATION_ART[name];
+      if (!art) return;
+      g.fillStyle = "rgba(40,30,20,0.25)";  // contact shadow
+      g.fillRect(x * P, y * P + 9, 11, 2);
+      art.grid.forEach((row, j) => row.split("").forEach((ch, i) => {
+        if (ch !== ".") px(x * P - 1 + i, y * P - 2 + j, art.pal[ch] || "#1c1c22");
+      }));
     });
     return cv;
   }
@@ -122,5 +207,6 @@ const PX = (() => {
     return dy < 0 ? 0 : 2;
   };
 
-  return { P, buildScene, runner, dirOf };
+  const stationTitle = (n) => (STATION_ART[n] ? STATION_ART[n].title : n);
+  return { P, buildScene, runner, dirOf, stationTitle };
 })();

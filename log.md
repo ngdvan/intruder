@@ -316,3 +316,143 @@ RTX 3060 present but unused), numpy 2.3.0. Rules config hash `sha256:5e475417ad8
   - Drawn at 10 art px per cell into 240×180 and scaled ×4 with smoothing off. Text, trails and menus stay crisp on top.
 - UI wording changed from "dots" to "runners". Rules and simulator are unchanged.
 - **Check:** headless Edge: renders at 5 and 11 runners; the click menu works (track applied); a full autotest game plays to the end.
+
+## 2026-12-21 — Mobile rules variant: portrait map, mixed crowd sizes, visit stats, 5-tick extraction (code + config)
+- **Goal (user requests, in order):** train the Hider 500k more ticks over varying crowd sizes; portrait map for vertical
+  phone screens; then a smaller map with bigger cells; agents told how many stations every runner has visited; the Hider
+  only has to survive 5 ticks after its mission (the 15-tick run-out made it obvious).
+- **Config:** `configs/mobile.yaml` (inherits easy.yaml). It is a web-game variant, **not** the benchmark; default.yaml is unchanged.
+  - Map 10×18 (180 cells; was 24×18). Point-symmetric under (x, y) → (9−x, 17−y): stations A↔F, B↔E, C↔D, and the planters.
+  - Pulse grid 4×9: origin (0,1), step (3,2), so still 36 centers and the Detector's push/pull heads keep their shape. Radius 2 instead of 3:
+    a 7×7 pulse would cover 70% of the map's width.
+  - `world.n_dots_choices: [3..11]`. Guesses = ceil(30% of dots) clamped to 1–5 (`detector.guesses_rule: ceil30`), the web-game rule.
+  - `mission.extraction_ticks: 5` (default 15).
+  - `obs.visit_stats: true`: slot_summary gets 2 columns for every dot, built from public positions only and seen by both roles:
+    total station visits / 12 (clipped) and distinct stations visited / 6.
+- **Code:**
+  - `geometry.py`: optional `detector.pulse_origin` / `pulse_step`. The defaults reproduce the spec §8.4 formula; a test checks this.
+  - `env/crowd.py`: `config_for_dots` and `guesses_for`, shared by the trainer and the web game (shipped to docs/).
+  - `train.py`: env i plays size `sizes[i % 9]` (36 envs = 4 per size). Envs of one size form a group (their observations stack).
+  - `ppo.py`: grouped update. Every minibatch takes a proportional share of every group, and the loss is the size-weighted mean.
+    Single-size configs are unchanged: a tiny run at HEAD vs the new code gives **bit-identical weights** (default.yaml and
+    easy.yaml, 4 iterations).
+  - `models.py`:
+    - DetectorNet sizes the accuse/track segments from the observation, so one net plays any crowd size.
+    - `static_map` is taken from the config, not the checkpoint, so weights carry across maps (the conv ends in adaptive pooling).
+    - Net surgery: a checkpoint with the 24-column summary loads into the 26-column net with zero columns for the new inputs, giving the
+      same policy (test). When shapes change, the trainer resets Adam state and resumes everything else.
+    - `TorchPolicy.from_checkpoint` builds geometry from the eval config and architecture from the checkpoint config.
+  - `cli.py`: with several sizes, evals run at `train.eval_dots` (3, 7, 11), with keys suffixed `@n`.
+  - `export_web.py`: verifies NumPy against torch over all trained sizes; `meta.json` gains `trained_dots` and `map`.
+  - Note: `config_hash` covers world/mission/npc/detector/rewards, not `obs`, so the hash does not change when visit_stats is toggled.
+- **Heuristic baseline caveat:** `tau: 1.5` was tuned for 5 dots. With 3 dots the largest possible z-score is 2/√3 = 1.15, so the heuristic
+  only accuses at its forced tick 150. At 3 dots it is not a meaningful opponent.
+- **Before training, 15×27 portrait map (portrait_mix.yaml), Hider = easy_t1_700k iter_00049 unchanged, seeds 12000–12399 (400 eps):**
+
+| matchup | 3 dots EXTRACTED | 3 dots DETECTED | 7 dots EXTRACTED | 7 dots DETECTED | 11 dots EXTRACTED | 11 dots DETECTED |
+|---|---|---|---|---|---|---|
+| greedy vs passive | 1.000 | 0.000 | 1.000 | 0.000 | 1.000 | 0.000 |
+| H vs passive | 0.960 [0.936, 0.975] | 0.000 | 0.943 [0.915, 0.961] | 0.000 | 0.945 [0.918, 0.963] | 0.000 |
+| H vs heuristic | 0.925 | 0.068 [0.047, 0.096] | 0.568 | 0.420 [0.373, 0.469] | 0.583 | 0.390 [0.343, 0.439] |
+| greedy vs heuristic | 1.000 | 0.000 | 0.022 | 0.978 | 0.025 | 0.975 |
+
+  (`runs/portrait_before/eval.json`)
+- **Stopped runs** (each superseded by a rule change the user asked for; all start from easy_t1_700k iter_00049, seed 11):
+
+| run | config | ticks reached | why stopped |
+|---|---|---|---|
+| portrait_mix_500k | portrait_mix.yaml, 15×27 (sha256:7321030d35ea8725) | 512,000 | map changed to 10×18 |
+| mobile_mix_500k | mobile.yaml without visit stats (sha256:ed81bedb41c80c7d) | 456,704 | visit-stats features added |
+| mobile_visits_500k | mobile.yaml + visit stats, extraction 15 | ≈512k | extraction changed to 5 ticks |
+
+  portrait_mix_500k, first eval (512k ticks, 100 val eps per size), for the record only. Detected rate of the Hider:
+  heuristic 0.06 / 0.50 / 0.37 and co-trained D 0.32 / 0.45 / 0.42 at 3 / 7 / 11 dots.
+- **Throughput:** 36 envs at 3–11 dots ran at ≈270–380 ticks/s on this machine (4 torch threads). One eval round (3 sizes × 6 matchups × 100 eps)
+  took ≈10 min, so mobile.yaml evaluates every 125k ticks.
+- **Tests:** 52 passed (new tests/test_crowd_portrait.py: map symmetry and pulse coverage, config_for_dots, any-size Detector,
+  cross-map loading, net surgery equivalence, grouped-PPO identity, mixed-crowd training determinism, visit stats, 5-tick extraction).
+
+## 2026-12-21 — Web game: sound, station landmarks, runner names, phone layout
+- **Sound** (`docs/sound.js`, Web Audio, synthesized, CC0, no audio files): footsteps (2 noise taps per moving runner per tick,
+  panned by x); a 16-step A-minor music loop; effects for pulses, track, wrong accusation and win/lose.
+  - As the clock runs down, the tempo goes from 84 to 148 BPM and the filters open. Kick, snare, hats, arpeggio and a ticking clock
+    join in, and a heartbeat plays after 85% of the horizon.
+  - Intensity uses **public state only** (tick / horizon, guesses used), so the audio carries no Hider information.
+  - Toggle with the Sound button or M (saved). Music ducks while paused.
+- **Stations:** named landmarks with their own pixel art: Fountain (A), Café (B), Newsstand (C), Statue (D), Bus Stop (E),
+  Ice Cream (F). The env still uses keys A–F; names are display only. Pulse events read "near the <station>" (nearest station: public).
+- **Runner names** are fixed per slot (Ada, Ben, Cleo, Dev, Eli, Fay, Gus, Hana, Ivo, Juno, Kai, …). Initials are unique and used as badges.
+  The Hider's slot is random each game, so names carry no information. The practice/reveal Hider marker is now ★ (it was "H", which clashed with Hana).
+- **Layout:** the canvas is sized from the map (40 px per cell = 4× the pixel art). CSS fits it to the viewport, width-limited on phones and height-limited on
+  desktop. On phones (≤600 px): HUD above the board, one-row scrolling toolbar. Scores are keyed by map size; the 24×18 keys are unchanged.
+  Rules text (stations, dwell, extraction, pulse radius) now comes from the config.
+- **Check** (headless Edge via Playwright, 390×844 phone and 1366×768 desktop; scratch preview with mobile.yaml and the old weights):
+  a 10-NPC game plays, the menu shows names, and the reveal shows the mission as station names. No JS errors; two 404s for favicon.
+
+## 2026-12-21 — mobile_500k: +500k ticks on mobile.yaml (all crowd sizes), interim web export
+- **Command:** `python -m anomaly.cli train --config configs/mobile.yaml --steps 901408 --i-chose-this-budget --seed 11 --run mobile_500k --init runs/easy_t1_700k/checkpoints/iter_00049.pt --replays 10 --threads 4`
+  - Full resume of iter_00049 (pools, counters, RNG), except Adam state, which was reset by the net surgery (visit-stats inputs).
+    The LR schedule is recomputed for the new total.
+- **Config / seed / budget:** mobile.yaml sha256:210db1ee1a05e8ab (obs.visit_stats on; not part of the hash). Seed 11. 401,408 → **908,288** ticks
+  (+506,880 = 55 iterations × 36 envs × 256). Budget chosen by the user.
+- **Machine:** this Windows PC, CPU, 4 torch threads. 2,302 s wall including 4 eval rounds; ≈300–335 ticks/s while training.
+- **Results** (val seeds 10000–10099, 100 eps per size, stochastic; DETECTED rate of the Hider; chance = guesses/dots = 0.33 / 0.43 / 0.36):
+
+| ticks | H vs heuristic 3 / 7 / 11 | H vs co-trained D 3 / 7 / 11 | greedy vs D 3 / 7 / 11 |
+|---|---|---|---|
+| 502,784 | 0.00 / 0.58 / 0.46 | 0.39 / 0.46 / 0.41 | 0.50 / 0.62 / 0.61 |
+| 631,808 | 0.00 / 0.66 / 0.56 | 0.38 / 0.42 / 0.37 | 0.61 / 0.70 / 0.70 |
+| 751,616 | 0.00 / 0.62 / 0.45 | 0.41 / 0.48 / 0.51 | 0.58 / 0.59 / 0.68 |
+| 880,640 | 0.01 / 0.57 / 0.46 | 0.36 / 0.57 / 0.52 | 0.57 / 0.64 / 0.69 |
+| 908,288 (final) | 0.01 / 0.57 / 0.47 | 0.41 / 0.63 / 0.44 | 0.56 / 0.60 / 0.64 |
+
+  Final, with Wilson CIs (`runs/mobile_500k/final_eval.json`):
+  - H vs D: 0.41 [0.32, 0.51] / 0.63 [0.53, 0.72] / 0.44 [0.35, 0.54].
+  - npc_clone vs D: 0.34 [0.26, 0.44] / 0.43 [0.34, 0.53] / 0.35 [0.26, 0.45].
+  - H vs passive: EXTRACTED 0.99 / 1.00 / 1.00.
+- **Verdict / notes:**
+  - The learned Detector catches an NPC-behaving "Hider" (npc_clone) at chance level, so it does not flag NPC behaviour as anomalous.
+  - The trained Hider is caught above chance by both the co-trained D and the heuristic (0.57 at 7 dots), so it is not yet indistinguishable from NPCs.
+  - The heuristic at 3 dots is degenerate (tau caveat above).
+  - Single seed, 100 eps per size: wide CIs. No benchmark claim (not the benchmark rules; gates not run on this variant).
+- **Web export (interim):** `python scripts/export_web.py --ckpt runs/mobile_500k/checkpoints/final.pt --out ../docs`.
+  - NumPy vs torch: max |logit diff| 1.9e-6 over 1,736 observations (sizes 3–11).
+  - Controller vs passive: EXTRACTED 1.000 at 3 / 5 / 11 runners (100 eps each).
+  - Headless Edge: phone and desktop games play, autotest OK, no JS errors.
+- **Tests:** 52 passed.
+- **Next:** the user-chosen +2M ticks continue from this checkpoint (run mobile_2500k, configs/mobile_long.yaml: same rules,
+  evals every 250k). It started automatically after this run (target 2,901,408 ticks). Then select a checkpoint on fresh
+  seeds 12000+ and re-export.
+
+## 2026-12-21 — City Plaza preview final accusation rule
+- **Goal:** End the local 3D case immediately on the last wrong guess, at the user's request. Keep training, benchmark rules and the main web export unchanged.
+- **Command:** `cd docs/preview3d` then `python -m pytest -q test_plaza.py`
+- **Config / seed / budget:** `docs/preview3d/rules.json` SHA256 7A18BCA4F1A9404D9D62482FED7CE33B1F8F8943D764D1E410017A1BACB8C3AE over `docs/model/config.json` SHA256 5557410DE0D3E6D87DBE16226F70B92F786504597FF3030F9761E0CFFA2E79C0. Unit tests use seeds in 0–5 and seed 42. No training or evaluation budget.
+- **Machine:** Windows CPU, pytest reported 0.24 s. Throughput and confidence intervals do not apply to these assertions.
+- **Results:** 2 preview tests passed. Final misses terminate in the accusation phase without movement or further steps. A correct last accusation still wins.
+- **Verdict / notes:** Preview only. OUT_OF_GUESSES uses the escape loss payoff. The terminal report and full route replay are available only after termination. Notebook, predictions and 15-tick review use public observations.
+- **Next:** Rerun preview tests when updating the exported game.
+
+## 2026-12-22 — mobile_2500k (+2M ticks) and checkpoint selection
+- **Goal:** Continue the mobile-rules Hider/Detector league by the user-chosen +2M ticks, then pick the web opponent on fresh seeds.
+- **Command:** `python -m anomaly.cli train --config configs/mobile_long.yaml --steps 2901408 --seed 11 --run mobile_2500k --init runs/mobile_500k/checkpoints/final.pt --i-chose-this-budget`; then `python scripts/select_checkpoint.py --config configs/mobile.yaml --detector runs/mobile_2500k/checkpoints/final.pt --ckpts "runs/mobile_2500k/checkpoints/iter_*.pt" runs/mobile_2500k/checkpoints/final.pt runs/mobile_500k/checkpoints/final.pt --seed 12000 --episodes 400 --out runs/mobile_2500k/selection.json`; then `python scripts/export_web.py --ckpt runs/mobile_2500k/checkpoints/iter_00114.pt --out ../docs`
+- **Config / seed / budget:** mobile_long.yaml (same rule hash as mobile.yaml, sha256:210db1ee1a05e8ab), seed 11, 908,288 → 2,908,160 ticks. Selection seeds 12000–12399, 400 episodes per cell.
+- **Machine:** Windows CPU; about 2 h wall for 2.0M ticks (~280 ticks/s), from checkpoint timestamps.
+- **Results (selection, Hider detected rate, lower = better Hider; reference D = mobile_2500k final; 95% CIs are in selection.json):**
+
+| Hider ckpt | ticks | D@3 | D@7 | D@11 | heur@7 | heur@11 | passive ext@7 | score |
+|---|---|---|---|---|---|---|---|---|
+| mobile_500k final | 908k | 0.432 | 0.565 | 0.472 | 0.590 | 0.510 | 1.000 | 0.514 |
+| **iter_00114** | 1.00M | 0.412 | 0.500 | 0.422 | 0.610 | 0.522 | 1.000 | **0.493** |
+| iter_00142 | | 0.525 | 0.685 | 0.618 | 0.530 | 0.485 | 1.000 | 0.569 |
+| iter_00169 | | 0.475 | 0.588 | 0.540 | 0.672 | 0.570 | 1.000 | 0.569 |
+| iter_00196 | | 0.440 | 0.580 | 0.495 | 0.618 | 0.600 | 1.000 | 0.546 |
+| iter_00223 | | 0.460 | 0.535 | 0.487 | 0.562 | 0.557 | 1.000 | 0.520 |
+| iter_00250 | | 0.460 | 0.555 | 0.560 | 0.613 | 0.520 | 0.983 | 0.541 |
+| iter_00277 | | 0.432 | 0.482 | 0.500 | 0.718 | 0.652 | 1.000 | 0.557 |
+| iter_00304 | | 0.400 | 0.507 | 0.453 | 0.665 | 0.623 | 1.000 | 0.529 |
+| mobile_2500k final | 2.91M | 0.352 | 0.458 | 0.393 | 0.785 | 0.743 | 1.000 | 0.546 |
+
+  Export of iter_00114: NumPy vs PyTorch max |logit diff| 2.38e-6 over 1880 obs; web controller vs passive EXTRACTED 1.00 / 1.00 / 0.99 at 3 / 5 / 11 runners (100 episodes each). Headless Edge phone + desktop tests: no page errors, autotest OK. pytest: 52 passed. preview3d test_plaza.py: 2 passed.
+- **Verdict / notes:** The extra 2M ticks did not give a clearly better Hider. The final Hider beats its own league Detector best (it is the D it trained against), but the fixed heuristic catches it far more often (0.785 at 7 dots), so it overfit to the learned Detector. Selection picked iter_00114 (~1.0M ticks); differences against the 500k final are within the CIs. The reference D is the final D, which favours Hiders it has not seen recently; treat the ranking as indicative only. No G1–G5 benchmark claim (mobile is a non-benchmark variant). docs/model/config.json now has SHA256 A8A557C7…CFDC, so the hash recorded in the preview3d entry above is stale; its tests still pass.
+- **Next:** If more training is wanted, add the heuristic Detector to the league opponents to stop overfitting to the learned D.

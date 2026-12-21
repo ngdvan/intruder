@@ -24,11 +24,12 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "src"))
 
 from anomaly.agents.models import TorchPolicy, collate  # noqa: E402
+from anomaly.env.crowd import config_for_dots, crowd_sizes  # noqa: E402
 from anomaly.env.game import AnomalyEnv  # noqa: E402
 from anomaly.env.geometry import Geometry  # noqa: E402
 from anomaly.env.webgame import Game, NumpyHider  # noqa: E402
 
-ENV_FILES = ["__init__.py", "actions.py", "geometry.py", "npc.py", "observations.py", "rng.py", "world.py", "webgame.py"]
+ENV_FILES = ["__init__.py", "actions.py", "crowd.py", "geometry.py", "npc.py", "observations.py", "rng.py", "world.py", "webgame.py"]
 
 
 def main():
@@ -48,13 +49,15 @@ def main():
     weights = {k: v.numpy() for k, v in net.state_dict().items() if k != "enc.static_map" and not k.startswith("enc.conv")}
     weights["conv_m"] = conv_m
 
-    # 1. numpy vs torch
+    # 1. numpy vs torch (at every trained crowd size, cycling)
     geom = Geometry(cfg)
-    env = AnomalyEnv(cfg, geom, robust_eval=True)
+    sizes = crowd_sizes(cfg)
+    envs = {n: AnomalyEnv(config_for_dots(cfg, n) if len(sizes) > 1 else cfg, geom, robust_eval=True) for n in sizes}
     nh = NumpyHider(weights)
     rng = np.random.default_rng(0)
     max_diff, n = 0.0, 0
     for s in range(a.verify_episodes):
+        env = envs[sizes[s % len(sizes)]]
         obs, _ = env.reset(70000 + s)
         while True:
             o, m = obs["hider"]["observation"], obs["hider"]["action_mask"]
@@ -87,22 +90,28 @@ def main():
     for fn in ENV_FILES:
         shutil.copy(os.path.join(src, fn), os.path.join(pdir, fn))
 
-    # 2. browser controller in CPython vs passive human
+    # 2. browser controller in CPython vs passive human (default crowd: 4 NPCs, plus the smallest / largest trained)
     g = Game(cfg, buf.getvalue())
-    outcomes = []
-    for s in range(a.play_episodes):
-        g.new(10000 + s)
-        while True:
-            st = json.loads(g.step("observe"))
-            if st["done"]:
-                outcomes.append(st["reveal"]["outcome"])
-                break
-    ext = sum(o == "EXTRACTED" for o in outcomes) / len(outcomes)
-    print(f"Game controller vs passive human: EXTRACTED {ext:.3f} over {len(outcomes)} episodes")
+    ext_by = {}
+    for nd in sorted({5, sizes[0], sizes[-1]}):
+        g.configure(nd - 1)
+        outcomes = []
+        for s in range(a.play_episodes):
+            g.new(10000 + s)
+            while True:
+                st = json.loads(g.step("observe"))
+                if st["done"]:
+                    outcomes.append(st["reveal"]["outcome"])
+                    break
+        ext_by[str(nd)] = sum(o == "EXTRACTED" for o in outcomes) / len(outcomes)
+        print(f"Game controller vs passive human, {nd} runners: EXTRACTED {ext_by[str(nd)]:.3f} over {len(outcomes)} episodes")
+    ext = ext_by["5"]
 
     meta = {"checkpoint": os.path.relpath(a.ckpt).replace("\\", "/"), "ticks": int(ck.get("ticks", 0)),
             "iteration": int(ck.get("iteration", 0)), "params": int(sum(v.size for v in weights.values())),
             "verify_max_logit_diff": max_diff, "controller_extracted_vs_passive": ext,
+            "controller_extracted_vs_passive_by_dots": ext_by, "trained_dots": sizes,
+            "map": [int(geom.W), int(geom.H)],
             "files": ENV_FILES}
     with open(os.path.join(out, "model", "meta.json"), "w") as f:
         json.dump(meta, f, indent=1)

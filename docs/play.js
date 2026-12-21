@@ -5,6 +5,11 @@
 const $ = (id) => document.getElementById(id);
 const css = (n) => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
 const TRAIL = 76;
+/* Runner names follow the slot number, so they are the same in every game. The Hider's slot is drawn at random each
+   game, so a name says nothing about who the Hider is. Initials are unique (badge letter). */
+const NAMES = ["Ada", "Ben", "Cleo", "Dev", "Eli", "Fay", "Gus", "Hana", "Ivo", "Juno", "Kai", "Lena", "Milo", "Nia",
+  "Otto", "Pia", "Quinn", "Rex", "Sami", "Tess", "Uma"];
+const nameOf = (s) => NAMES[s] || `Runner ${s}`;
 
 const G = {
   py: null, game: null, geo: null, st: null, hist: [], sel: -1, playing: false, timer: null,
@@ -41,9 +46,11 @@ game = Game(json.loads(cfg_text), weights_js.to_py().tobytes())
     $("crowd").value = String(G.nNpc);
     G.geo = JSON.parse(G.game.configure(G.nNpc));
     G.scene = PX.buildScene(G.geo);
+    G.trained = meta.trained_dots || [5];
     describeCrowd();
     const c = $("arena");
-    G.cell = Math.floor(c.width / G.geo.width);
+    G.cell = 40;  // 4x the 10-px pixel art; CSS scales the canvas to fit the screen (portrait map fits a phone)
+    c.width = G.cell * G.geo.width;
     c.height = G.cell * G.geo.height;
     $("about").innerHTML = `Hider: PPO + league self-play, ${meta.ticks.toLocaleString()} training ticks, ` +
       `${meta.params.toLocaleString()} weights (NumPy port verified against PyTorch, max logit diff ${meta.verify_max_logit_diff.toExponential(1)}). ` +
@@ -82,8 +89,14 @@ function describeCrowd() {
   const g = G.geo.rules.guesses;
   $("nGuess").textContent = `${g} ${g === 1 ? "guess" : "guesses"}`;
   $("chance").textContent = Math.round(100 * g / (n + 1));
+  $("stationList").textContent = Object.keys(G.geo.stations).map(PX.stationTitle).join(", ");
+  $("pulseR").textContent = G.geo.pulse_radius;
+  $("dwellN").textContent = G.geo.rules.dwell_required;
+  $("extractN").textContent = G.geo.rules.extraction_ticks;
   renderScore();
-  $("crowdNote").textContent = n === 4 ? "" : ` The Hider was trained with 4 NPCs; with ${n} it plays the same policy on a ${n < 4 ? "smaller" : "bigger"} crowd.`;
+  const tr = G.trained || [5];
+  $("crowdNote").textContent = tr.includes(n + 1) ? "" :
+    ` The Hider was trained with ${tr.map((d) => d - 1).join(", ")} NPCs; with ${n} it plays the same policy on an untrained crowd size.`;
 }
 
 function newGame() {
@@ -113,6 +126,8 @@ function newGame() {
   G.peek = G.practice ? G.game.peek() : -1;
   $("overlay").hidden = true;
   $("btnPlay").disabled = false; $("btnStep").disabled = false;
+  SND.start();  // inside the click handler, so the browser allows audio
+  SND.setState(0, G.geo.rules.horizon, G.st.guesses, G.geo.rules.guesses);
   render();
 }
 
@@ -120,7 +135,7 @@ function tick() {
   if (!G.st || G.st.done) return;
   const act = G.pending || { kind: "observe", arg: -1 };
   G.pending = null;
-  const before = G.st.positions;
+  const before = G.st.positions, nEvents = G.st.events.length;
   G.st = JSON.parse(G.game.step(act.kind, act.arg));
   G.hist.push(G.st.positions);
   G.prev = before;
@@ -131,17 +146,21 @@ function tick() {
   });
   G.tickAt = performance.now();
   G.tickDur = G.playing ? Math.min(600, Math.max(120, 700 / +$("speed").value)) : 220;
+  // sound: public state only (tick, guesses, positions, public events)
+  SND.setState(G.st.t, G.geo.rules.horizon, G.st.guesses, G.geo.rules.guesses);
+  SND.steps(G.st.positions.map(([x], i) => [x, i]).filter((_, i) => G.moving[i]), G.geo.width, G.tickDur / 1000);
+  G.st.events.slice(nEvents).forEach((e) => SND.event(e));
   if (G.st.done) { stop(); finish(); }
   render();
 }
 
 function play() {
   if (!G.st || G.st.done) return;
-  G.playing = true; $("btnPlay").textContent = "❚❚ Pause";
+  G.playing = true; $("btnPlay").textContent = "❚❚ Pause"; SND.setPaused(false);
   const loop = () => { if (!G.playing) return; tick(); if (G.playing) G.timer = setTimeout(loop, 1000 / +$("speed").value); };
   G.timer = setTimeout(loop, 1000 / +$("speed").value);
 }
-function stop() { G.playing = false; clearTimeout(G.timer); $("btnPlay").textContent = "▶ Play"; }
+function stop() { G.playing = false; clearTimeout(G.timer); $("btnPlay").textContent = "▶ Play"; SND.setPaused(true); }
 
 /* queue an action for the next tick; when paused, take that tick right away */
 function submit(kind, arg) {
@@ -153,6 +172,7 @@ function submit(kind, arg) {
 function finish() {
   const r = G.st.reveal;
   const win = r.outcome !== "EXTRACTED";
+  SND.end(win);
   if (G.scored) {
     const s = loadScore();
     s[r.outcome] = (s[r.outcome] || 0) + 1;
@@ -161,7 +181,7 @@ function finish() {
   renderScore();
   const why = { DETECTED: "You caught the Hider!", EXTRACTED: "The Hider completed its mission and escaped.",
     DEADLINE_MISSION_FAILED: "Time ran out before the Hider could escape." }[r.outcome];
-  const rows = [["Hider", `runner ${r.hider_slot}`], ["Mission", r.mission.join(" → ")], ["Stations done", `${r.progress}/3`],
+  const rows = [["Hider", nameOf(r.hider_slot)], ["Mission", r.mission.map(PX.stationTitle).join(" → ")], ["Stations done", `${r.progress}/3`],
     ["Credited at ticks", r.credit_ticks.join(", ") || "—"], ["Ended", `tick ${r.tick}`]];
   say(win ? "You win" : "You lose",
     `<span class="${win ? "win" : "loss"}">${why}</span>` +
@@ -169,7 +189,11 @@ function finish() {
     (G.scored ? "" : "<span class='muted'>Practice game: not counted.</span>"), "Play again");
 }
 
-const scoreKey = () => `anomaly_score_npc${G.nNpc}`;  // separate record per crowd size
+// separate record per crowd size and map (a new map is a new game; the 24x18 map keeps its original keys)
+const scoreKey = () => {
+  const map = `${G.geo.width}x${G.geo.height}`;
+  return map === "24x18" ? `anomaly_score_npc${G.nNpc}` : `anomaly_score_${map}_npc${G.nNpc}`;
+};
 function loadScore() { try { return JSON.parse(localStorage.getItem(scoreKey()) || "{}"); } catch (e) { return {}; } }
 function renderScore() {
   const s = loadScore();
@@ -179,6 +203,9 @@ function renderScore() {
 
 /* ------------------------------------------------------------------ input */
 $("btnNew").onclick = newGame;
+const soundLabel = () => { $("btnSound").textContent = SND.on ? "🔊 Sound" : "🔇 Sound"; $("btnSound").classList.toggle("active", SND.on); };
+$("btnSound").onclick = () => { SND.toggle(); soundLabel(); };
+soundLabel();
 $("ovBtn").onclick = newGame;
 $("btnPlay").onclick = () => (G.playing ? stop() : play());
 $("btnStep").onclick = () => { stop(); tick(); };
@@ -217,10 +244,10 @@ function openMenu(e) {
   const pulseWhy = st.charges <= 0 ? "no charges left" : st.pulse_cd > 0 ? `cooldown ${st.pulse_cd}` : "";
   const items = [];
   if (dot >= 0) {
-    items.push({ head: `<span class="chip" style="background:${slotColor(dot)}"></span> Runner ${dot}${cleared ? " · cleared" : ""}` });
-    items.push({ label: `Accuse runner ${dot}`, cls: "danger", kind: "accuse", arg: dot,
+    items.push({ head: `<span class="chip" style="background:${slotColor(dot)}"></span> ${nameOf(dot)}${cleared ? " · cleared" : ""}` });
+    items.push({ label: `Accuse ${nameOf(dot)}`, cls: "danger", kind: "accuse", arg: dot,
       why: cleared ? "already cleared" : st.guesses <= 0 ? "no guesses left" : "", note: `${st.guesses} ${st.guesses === 1 ? "guess" : "guesses"} left` });
-    if (R.track) items.push({ label: `Track runner ${dot}`, kind: "track", arg: dot,
+    if (R.track) items.push({ label: `Track ${nameOf(dot)}`, kind: "track", arg: dot,
       why: st.tracked >= 0 ? "a track is running" : st.track_cd > 0 ? `cooldown ${st.track_cd}` : "", note: `${R.track_duration} ticks` });
   } else {
     items.push({ head: "Pulse this area" });
@@ -277,13 +304,14 @@ $("arena").addEventListener("click", (e) => { e.stopPropagation(); openMenu(e); 
 document.addEventListener("click", (e) => {  // click outside closes the menu (a toolbar button handles play itself)
   if (MENU.open && !$("menu").contains(e.target)) closeMenu(!e.target.closest("button"));
 });
-document.addEventListener("keydown", (e) => {  // the only keyboard shortcut
+document.addEventListener("keydown", (e) => {  // Space = play / pause, M = sound on / off
   if (e.target.tagName === "INPUT" || e.target.tagName === "SELECT") return;
   if (e.key === " ") { e.preventDefault(); if (MENU.open) closeMenu(false); $("btnPlay").click(); }
+  if (e.key === "m" || e.key === "M") $("btnSound").click();
 });
 
 /* ------------------------------------------------------------------ drawing */
-/* 8 validated categorical hues for dots 0-7; dots 8+ are neutral grey (their number tells them apart) */
+/* 8 validated categorical hues for dots 0-7; dots 8+ are neutral grey (their name badge tells them apart) */
 const slotColor = (s) => (s < 8 ? css(`--slot-${s + 1}`) : css("--dot-extra"));
 
 function render() {
@@ -298,12 +326,14 @@ function render() {
   ctx.drawImage(G.scene, 0, 0, c.width, c.height);
   const reveal = st.done ? st.reveal : null;
   const mission = reveal ? reveal.mission : [];
-  Object.entries(geo.stations).forEach(([n, [x, y]]) => {  // crisp station letters (+ mission order after the reveal)
+  Object.entries(geo.stations).forEach(([n, [x, y]]) => {  // crisp station names (+ mission order after the reveal)
     const mi = mission.indexOf(n);
-    ctx.font = `800 ${cs * 0.34}px system-ui`; ctx.textAlign = "left"; ctx.textBaseline = "top";
-    ctx.lineWidth = 3; ctx.strokeStyle = "#1c1c22"; ctx.fillStyle = "#fff4cc";
-    const label = n + (mi >= 0 ? ` ${mi + 1}` : "");
-    ctx.strokeText(label, x * cs - 4, y * cs - 8); ctx.fillText(label, x * cs - 4, y * cs - 8);
+    ctx.font = `700 ${cs * 0.27}px system-ui`; ctx.textAlign = "center"; ctx.textBaseline = "bottom";
+    const label = (mi >= 0 ? `${mi + 1}. ` : "") + PX.stationTitle(n);
+    const w = ctx.measureText(label).width + 8, h = cs * 0.34;
+    const lx = Math.min(Math.max((x + .5) * cs, w / 2 + 2), c.width - w / 2 - 2), ly = Math.max(h + 1, y * cs - cs * 0.2);
+    ctx.fillStyle = mi >= 0 ? "rgba(242,166,0,0.92)" : "rgba(28,28,34,0.72)"; rr(ctx, lx - w / 2, ly - h, w, h, 5); ctx.fill();
+    ctx.fillStyle = mi >= 0 ? "#1c1c22" : "#fff4cc"; ctx.fillText(label, lx, ly - 1);
   });
   // pulse area preview (while the click menu offers a pulse)
   if (G.previewTile >= 0) {
@@ -351,11 +381,11 @@ function render() {
     ctx.globalAlpha = cl ? 0.55 : 1;
     ctx.drawImage(PX.runner(s, slotColor(s), G.dir[s], frame, cl), sx, sy, cs, cs);
     ctx.globalAlpha = 1;
-    // number badge
+    // name badge: the initial (unique), full name in menus and events
     const bx = Math.min(cx + cs * 0.22, c.width - cs * 0.44), by = Math.max(2, cy - cs * 0.62);
     ctx.fillStyle = cl ? "#6b6b6b" : "#1c1c22"; rr(ctx, bx, by, cs * 0.42, cs * 0.34, 4); ctx.fill();
     ctx.fillStyle = "#fff"; ctx.font = `800 ${cs * 0.26}px system-ui`; ctx.textAlign = "center"; ctx.textBaseline = "middle";
-    ctx.fillText(String(s), bx + cs * 0.21, by + cs * 0.18);
+    ctx.fillText(nameOf(s)[0], bx + cs * 0.21, by + cs * 0.18);
     if (cl) {
       ctx.strokeStyle = "#c93a3b"; ctx.lineWidth = 3; ctx.beginPath();
       ctx.moveTo(cx - r * .7, cy - r * .7); ctx.lineTo(cx + r * .7, cy + r * .7); ctx.moveTo(cx + r * .7, cy - r * .7); ctx.lineTo(cx - r * .7, cy + r * .7); ctx.stroke();
@@ -369,7 +399,7 @@ function render() {
     if (s === hiderSlot) {
       ctx.strokeStyle = css("--text-primary"); ctx.lineWidth = 4; ctx.beginPath(); ctx.arc(cx, cy, r + 5, 0, 2 * Math.PI); ctx.stroke();
       ctx.fillStyle = css("--text-primary"); ctx.beginPath(); ctx.arc(cx + r + 4, cy - r - 4, cs * 0.17, 0, 2 * Math.PI); ctx.fill();
-      ctx.fillStyle = css("--surface-1"); ctx.font = `800 ${cs * 0.22}px system-ui`; ctx.textBaseline = "middle"; ctx.fillText("H", cx + r + 4, cy - r - 3);
+      ctx.fillStyle = css("--surface-1"); ctx.font = `800 ${cs * 0.22}px system-ui`; ctx.textBaseline = "middle"; ctx.fillText("★", cx + r + 4, cy - r - 3);  // not "H": that is a runner initial
     }
     if (s === G.sel) { ctx.strokeStyle = css("--accent"); ctx.lineWidth = 2.5; ctx.beginPath(); ctx.arc(cx, cy, r + 9, 0, 2 * Math.PI); ctx.stroke(); }
   });
@@ -384,7 +414,7 @@ function renderPanel() {
   $("hPcd").textContent = st.pulse_cd;
   $("hTcd").textContent = st.tracked >= 0 ? "on" : st.track_cd;
   $("selInfo").innerHTML = G.sel >= 0
-    ? `<span class="chip" style="background:${slotColor(G.sel)}"></span> Runner ${G.sel}${st.cleared.includes(G.sel) ? " (cleared)" : ""} · trail = last ${TRAIL} ticks`
+    ? `<span class="chip" style="background:${slotColor(G.sel)}"></span> ${nameOf(G.sel)}${st.cleared.includes(G.sel) ? " (cleared)" : ""} · trail = last ${TRAIL} ticks`
     : "Click a runner (or empty ground) to see what you can do.";
   $("pending").textContent = G.pending ? `Queued for next tick: ${G.pending.kind} ${G.pending.arg}` : "";
   $("hint").textContent = G.practice && live ? "Practice game: the Hider is marked. Not counted in your score." : "Click a runner or the ground: a menu shows every action. Space = play / pause.";
@@ -392,10 +422,17 @@ function renderPanel() {
   ol.innerHTML = st.events.length ? "" : "<li class='muted'>nothing yet</li>";
   st.events.forEach((e) => {
     const li = document.createElement("li");
-    li.textContent = `t=${e.t}: ` + (e.type === "pulse" ? `${(e.mode || "push")} pulse at tile ${e.center}`
-      : e.type === "track" ? `tracking runner ${e.slot}` : e.type === "accuse_wrong" ? `accused runner ${e.slot}: wrong` : `accused runner ${e.slot}: CORRECT`);
+    li.textContent = `t=${e.t}: ` + (e.type === "pulse" ? `${(e.mode || "push")} pulse near the ${nearStation(e.center)}`
+      : e.type === "track" ? `tracking ${nameOf(e.slot)}` : e.type === "accuse_wrong" ? `accused ${nameOf(e.slot)}: wrong` : `accused ${nameOf(e.slot)}: CORRECT`);
     ol.appendChild(li);
   });
+}
+
+function nearStation(center) {  // public: pulse centre -> closest station name
+  const [px, py] = G.geo.pulse_centers[center];
+  let best = "", bd = 1e9;
+  Object.entries(G.geo.stations).forEach(([n, [x, y]]) => { const d = Math.hypot(x - px, y - py); if (d < bd) { bd = d; best = n; } });
+  return PX.stationTitle(best);
 }
 
 function rr(ctx, x, y, w, h, r) {

@@ -15,6 +15,15 @@ N_FINE = 16
 N_COARSE = 16
 COARSE_STRIDE = 4
 N_SUMMARY = 24
+N_VISIT_STATS = 2  # labelled variant `obs.visit_stats` (log.md 2026-12-21): appended to slot_summary
+
+
+def visit_stats_enabled(cfg) -> bool:
+    return bool((cfg.get("obs") or {}).get("visit_stats", False))
+
+
+def summary_width(cfg) -> int:
+    return N_SUMMARY + (N_VISIT_STATS if visit_stats_enabled(cfg) else 0)
 N_SCALARS = 9
 N_EXTRA_PROBE = 8
 
@@ -105,6 +114,7 @@ class PublicState:
         self.pulse_kinds: list[str] = []  # parallel to self.pulses
         self.tracks: list[tuple[int, int]] = []  # (tick, slot)
         self.next_track = 0
+        self.visit_stats = visit_stats_enabled(cfg)
 
     @property
     def positions(self):
@@ -162,7 +172,7 @@ class PublicState:
     def summary(self) -> np.ndarray:
         tr, g, t = self.tracker, self.geom, self.t
         n, ns = self.n, g.n_stations
-        s = np.zeros((n, N_SUMMARY), np.float32)
+        s = np.zeros((n, N_SUMMARY + (N_VISIT_STATS if self.visit_stats else 0)), np.float32)
         s[:, 0:6] = np.minimum(tr.visit_count / 8.0, 1.0)
         has = tr.visit_seq[:, 0] >= 0
         s[np.flatnonzero(has), 6 + tr.visit_seq[has, 0]] = 1.0
@@ -195,6 +205,9 @@ class PublicState:
             st_then = self.pulse_station[-1]
             st_now = g.station_at[p[:, 1], p[:, 0]]
             s[:, 23] = (st_then >= 0) & (st_then == st_now)
+        if self.visit_stats:  # every dot's station record, from public positions: lets a policy compare dots directly
+            s[:, 24] = np.minimum(tr.visit_count.sum(1) / 12.0, 1.0)   # total station visits so far
+            s[:, 25] = (tr.visit_count > 0).sum(1) / ns                 # distinct stations visited
         return s
 
     def build(self) -> dict:
