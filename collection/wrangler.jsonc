@@ -1,0 +1,15 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "anomaly-movements",
+  "main": "worker.mjs",
+  "compatibility_date": "2026-01-15",
+  "workers_dev": true,
+  "preview_urls": false,
+  "observability": {"enabled": false},
+  "vars": {"GAME_ORIGIN": "https://ngdvan.github.io"},
+  "r2_buckets": [{"binding": "CASES", "bucket_name": "anomaly-movements"}],
+  "ratelimits": [
+    {"name":"NETWORK","namespace_id":"47110","simple":{"limit":60,"period":60}},
+    {"name":"PLAYER","namespace_id":"47111","simple":{"limit":12,"period":60}}
+  ]
+}

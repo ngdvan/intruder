@@ -355,6 +355,24 @@ export async function createPlaza(geo, cell, themeId="city") {
   sun.color.set(N.sun[0]);sun.intensity=N.sun[1];
   renderer.render(scene,camera);
   dark.drawImage(renderer.domElement,0,0);
+  // Bake subtle surface detail into both caches, leaving the animated layer untouched.
+  const texture={city:"rectangular_paving",castle:"cobblestone_02"}[themeId];
+  if(texture){
+    const image=new Image();
+    image.src="assets/polyhaven/"+texture+".jpg";
+    try {
+      await image.decode();
+      for(const surface of [background,night]){
+        const ctx=surface.getContext("2d");
+        ctx.save();
+        ctx.globalCompositeOperation="soft-light";
+        ctx.globalAlpha=.42;
+        for(let y=0;y<h;y+=6)for(let x=0;x<w;x+=5)
+          ctx.drawImage(image,(padX+x)*cell,(padY+y)*cell,5*cell,6*cell);
+        ctx.restore();
+      }
+    } catch(error){ console.warn("Paving detail unavailable",error); }
+  }
   dark.translate(padX*cell,padY*cell);
   function pool(x,y,r){
     const light=dark.createRadialGradient(x*cell,y*cell,0,x*cell,y*cell,r*cell);

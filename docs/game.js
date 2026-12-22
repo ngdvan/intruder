@@ -1,8 +1,9 @@
+import {createView} from "./view.js?v=20";
 import * as audio from "./audio.js?v=15";
-import {career,createNotebook} from "./casebook.js?v=15";
-import {createPlaza,stationTitle,THEMES} from "./plaza.js?v=15";
+import {career,createCaseReport} from "./casebook.js?v=22";
+import {createPlaza,stationTitle,THEMES} from "./plaza.js?v=17";
 import * as fx from "./effects.js?v=15";
-import * as plog from "./playlog.js?v=16";
+import * as plog from "./playlog.js?v=20";
 /* ANOMALY play page. Play as the Detector against the trained RL Hider, or as the Hider against the trained Detector.
    The simulator runs in Pyodide (same Python rules as training); both networks run in NumPy from exported weights. */
 "use strict";
@@ -20,6 +21,24 @@ const G = {
   py: null, game: null, geo: null, st: null, hist: [], sel: -1, playing: false, timer: null,
   pending: null, target: -1, hoverPulse: false, scored: true, ready: false,
 };
+if (new URLSearchParams(location.search).has("debug")) window.__G = G;  // browser tests only
+
+/* Time of the last commit to docs/ (the web game), from the public GitHub API. Cosmetic: silent on failure. */
+fetch("https://api.github.com/repos/ngdvan/intruder/commits?path=docs&per_page=1")
+  .then(r => r.ok ? r.json() : Promise.reject(r.status))
+  .then(([c]) => {
+    const d = new Date(c.commit.committer.date), el = $("updated");
+    el.textContent = "Updated " + d.toLocaleString(undefined, { year: "numeric", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
+    el.title = `Last commit to the web game: ${c.sha.slice(0, 7)} · ${d.toISOString()}`;
+  }).catch(() => {});
+
+// Rotate only at the display boundary. History, policy inputs and logs remain in world cells.
+const displayCell=([x,y])=>[y,G.geo.width-1-x];
+function landscape(geo){
+  return {...geo,width:geo.height,height:geo.width,walls:geo.walls.map(displayCell),
+    stations:Object.fromEntries(Object.entries(geo.stations).map(([id,p])=>[id,displayCell(p)])),
+    pulse_centers:geo.pulse_centers.map(displayCell)};
+}
 
 /* ------------------------------------------------------------------ boot */
 async function boot() {
@@ -63,24 +82,31 @@ game = PlazaGame(json.loads(cfg_text), weights_js.to_py().tobytes(), json.loads(
     G.nNpc = savedCrowd();
     $("crowd").value = String(G.nNpc);
     G.geo = JSON.parse(G.game.configure(G.nNpc));
+    G.display=landscape(G.geo);
 
     G.trained = meta.trained_dots || [5];
-    describeCrowd();
     const c = $("arena");
     G.cell = 60;
     say("City Plaza", "Preparing the 3D scene…");
-    G.theme = savedTheme();
+    const opening=openingScene();
+    G.theme=opening.theme;
+    setLighting(opening.night);
+
     $("map").replaceChildren(...Object.entries(THEMES).map(([id, t]) => new Option(t.name, id)));
     $("map").value = G.theme;
-    G.scene = await createPlaza(G.geo,G.cell,G.theme);
+    try {
+      G.scene = await createPlaza(G.display,G.cell,G.theme);
+    } catch (error) {
+      if(G.theme==="city")throw error;
+      console.warn("Opening map unavailable, using City Plaza",error);
+      G.theme=$("map").value="city";
+      G.scene=await createPlaza(G.display,G.cell,G.theme);
+    }
+    describeCrowd();
     $("mapName").textContent = G.scene.name.toUpperCase();
-    c.width = G.scene.background.width;
-    c.height = G.scene.background.height;
-    // Crop only the decorative edges on narrow screens.
+    G.view=createView(c,$("minimap"),G.cell,render);
     function fit(){
-      const pad=G.geo.width>15?5:window.innerWidth>1080?5.5:window.innerWidth>810?3.5:1.5;
-      G.scene.padX=G.geo.width>15||!document.body.classList.contains("full")?pad:Math.min(pad,1.5);
-      c.width=G.cell*(G.geo.width+2*pad);
+      G.view.fit(G.display);
       if(G.st)render();
     }
     G.fit=fit;
@@ -96,8 +122,8 @@ game = PlazaGame(json.loads(cfg_text), weights_js.to_py().tobytes(), json.loads(
       `<a href="https://github.com/ngdvan/intruder">Source</a>.`;
     G.ready = true;
     career();
-    if (new URLSearchParams(location.search).has("autotest")) autotest();
-    else newGame();
+    if (new URLSearchParams(location.search).has("autotest")) await autotest();
+    else await newGame();
   } catch (e) {
     console.error(e);
     say("Could not start", "Loading failed. " + e.message);
@@ -119,33 +145,61 @@ function savedCrowd() {
   return Number.isFinite(n) && n >= 2 && n <= 10 ? n : 4;
 }
 
-/* Map theme: visual only (same layout, stations, rules and Hider). ?map=<id> in the URL picks one for playtests. */
-function savedTheme() {
-  const url = new URLSearchParams(location.search).get("map");
-  if (url && THEMES[url]) return url;
-  try { const t = localStorage.getItem("anomaly_map"); if (t && THEMES[t]) return t; } catch (e) { /* storage unavailable */ }
-  return "city";
+// Shift the second pass by three so every theme gets both lighting modes.
+const rotation=["city","harbor","winter","haunted","castle","space",
+                "haunted","castle","space","city","harbor","winter"];
+const sceneKey="anomaly_next_scene";
+function nextScene(){
+  const index=rotation.findIndex((id,i)=>id===G.theme && Boolean(i%2)===G.night);
+  return {theme:rotation[(index+1)%rotation.length],night:!G.night};
 }
-async function switchTheme(id) {
-  if (!G.ready || !THEMES[id] || id === G.theme || fx.aiming()) { $("map").value = G.theme; return; }
+function openingScene(){
+  const params=new URLSearchParams(location.search);
+  const theme=params.get("map");
+  if(Object.hasOwn(THEMES,theme))return {theme,night:false};
+  if(!params.has("autotest")){
+    try {
+      const saved=JSON.parse(localStorage.getItem(sceneKey));
+      if(saved && Object.hasOwn(THEMES,saved.theme) && typeof saved.night==="boolean")return saved;
+    } catch { /* Storage unavailable. Rotate in memory. */ }
+  }
+  return {theme:"city",night:false};
+}
+function saveNextScene(){
+  if(new URLSearchParams(location.search).has("autotest"))return;
+  try { localStorage.setItem(sceneKey,JSON.stringify(nextScene())); } catch {}
+}
+function setLighting(night){
+  G.night=night;
+  $("night").textContent=night?"Day view":"Night view";
+}
+async function switchTheme(id, starting=false) {
+  if (!G.ready || G.loading || !Object.hasOwn(THEMES,id) || id===G.theme || fx.aiming()) {
+    $("map").value=G.theme;
+    return;
+  }
+  G.loading=true;
+  document.querySelector("main").inert=true;
   const resume = G.playing;
   stop();
   $("map").disabled = true;
   say("Loading map…", THEMES[id].name);
   try {
-    G.scene = await createPlaza(G.geo, G.cell, id);
+    G.scene = await createPlaza(G.display, G.cell, id);
     G.theme = id;
-    try { localStorage.setItem("anomaly_map", id); } catch (e) { /* storage unavailable */ }
+    if(!starting)saveNextScene();
   } catch (e) {
     console.error(e);
     notify("Could not load " + THEMES[id].name);
   }
+  document.querySelector("main").inert=false;
+  G.loading=false;
   $("map").disabled = false; $("map").value = G.theme;
   $("mapName").textContent = G.scene.name.toUpperCase();
-  G.fit();
   describeCrowd();
-  [...$("forecast").options].forEach((o) => { o.text = stationTitle(o.value); });
-  book.update();
+  if(starting)return;
+  G.fit();
+
   $("overlay").hidden = !!G.st;
   G.panelState = null;
   render();
@@ -206,8 +260,8 @@ function describeCrowd() {
     ` The Hider was trained with ${tr.map((d) => d - 1).join(", ")} NPCs; with ${n} it plays the same policy on an untrained crowd size.`;
 }
 
-function newGame(daily=false) {
-  if (!G.ready || fx.aiming()) return;
+async function newGame(daily=false) {
+  if (!G.ready || G.loading || fx.aiming()) return;
   fx.resetEffects();
   G.cursor=null; G.revealAt=-Infinity; G.replaying=false; G.daily=daily===true?new Date().toISOString().slice(0,10):null;
   if(G.daily)$("crowd").value="4";
@@ -220,6 +274,11 @@ function newGame(daily=false) {
   $("btnNew").disabled=false;
   $("daily").disabled=false;
   stop();
+  if(G.st){
+    const next=nextScene();
+    await switchTheme(next.theme,true);
+    setLighting(next.night);
+  }
   const want = parseInt($("crowd").value, 10);
   if (want !== G.nNpc) {  // crowd size changes take effect at a new game
     G.nNpc = want;
@@ -243,6 +302,7 @@ function newGame(daily=false) {
   document.body.dataset.role = G.role;
   G.game.set_role(G.role);
   G.st = JSON.parse(G.game.new(seed));
+  G.view.reset(G.display);
   G.frames=[G.st];
   G.hist = [G.st.positions];
   G.prev = G.st.positions; G.tickAt = 0; G.tickDur = 1;
@@ -250,9 +310,10 @@ function newGame(daily=false) {
   G.face = G.dir.slice(); G.walkW = G.dir.map(() => 0); G.odo = G.dir.map(() => 0); G.drawn = null; G.chatCache = []; G.lastDraw = 0; G.speech = [];
   G.sel = hiderMode() ? G.st.me.slot : -1; G.pending = null;
   G.target=-1; G.hoverPulse=false; G.goal=null; G.step=null;
+  saveNextScene();
   plog.start(logSetup(seed));
   G.scored = true;
-  book.reset();
+  report.reset();
   timeline();
   if(G.daily)notify("Daily case · "+G.daily+" UTC");
   else if(hiderMode())notify("You are "+nameOf(G.st.me.slot)+" · mission: "+G.st.me.mission.map(stationTitle).join(" → "),3200);
@@ -282,8 +343,7 @@ function tick() {
               me: G.st.me ? { progress: G.st.me.progress, dwell: G.st.me.dwell, extract_left: G.st.me.extract_left } : undefined });
   G.hist.push(G.st.positions);
   G.frames.push(G.st);
-  if(!hiderMode() && (!G.st.done || !["DETECTED","OUT_OF_GUESSES"].includes(G.st.reveal.outcome))) book.observe(before);
-  book.update();
+
   timeline();
   G.prev = G.drawn && G.drawnK === G.frames.length - 2 && G.drawn.length === before.length ? G.drawn : before;
   G.st.positions.forEach(([x, y], i) => {
@@ -297,7 +357,7 @@ function tick() {
   fx.arrivals(G.geo.stations,before,G.st.positions,G.tickAt + G.tickDur);
   // sound: public state only (tick, guesses, positions, public events)
   SND.setState(G.st.t, G.geo.rules.horizon, G.st.guesses, G.geo.rules.guesses);
-  SND.steps(G.st.positions.map(([x], i) => [x, i]).filter((_, i) => G.moving[i]), G.geo.width, G.tickDur / 1000);
+  SND.steps(G.st.positions.map(([,y], i) => [y, i]).filter((_, i) => G.moving[i]), G.display.width, G.tickDur / 1000);
   G.st.events.slice(nEvents).forEach((e) => SND.event(e));
   if (G.st.done) { stop(); finish(); }
   else if (hiderMode()) announceAI(G.st.events.slice(nEvents));
@@ -332,18 +392,13 @@ function notify(text,ms=2100) {
   G.messageTimer=setTimeout(()=>$("banner").hidden=true,ms);
 }
 
-const book=createNotebook(G,nameOf,slot=>{
-  if(fx.aiming()||hiderMode())return;
-  plog.input("select",{slot,via:"notebook"},G.st&&G.st.t);
-  stop(); G.sel=slot; G.target=-1; book.update();updateBar();render();
-},notify);
+const report=createCaseReport(G,nameOf);
 
 function finish() {
-  const {won,title}=hiderMode()?hiderReport():book.finish();
+  const {won,title}=hiderMode()?hiderReport():report.finish();
   const r=G.st.reveal;
   plog.end({ status: "finished", won, title, terminal: { tick: r.tick, outcome: r.outcome, payoff: r.payoff },
-             revelation: { hider_slot: r.hider_slot, mission: r.mission, progress: r.progress, credit_ticks: r.credit_ticks, t_c: r.t_c, path: r.path },
-             notebook: hiderMode() ? null : book.snapshot() });
+             revelation: { hider_slot: r.hider_slot, mission: r.mission, progress: r.progress, credit_ticks: r.credit_ticks, t_c: r.t_c, path: r.path } });
   logStatus();
   SND.end(won);
   $("btnPlay").disabled=$("btnStep").disabled=$("aPlay").disabled=true;
@@ -387,7 +442,7 @@ function review(frame, playing=false){
   G.frameTime=performance.now();
   G.revealAt=-Infinity;
   G.tickAt=-Infinity;
-  timeline();book.update();render();
+  timeline();render();
 }
 $("rewind").onclick=()=>review(+$("timeline").min,true);
 $("reviewPlay").onclick=()=>review(G.cursor===G.frames.length-1?+$("timeline").min:G.cursor,!G.replaying);
@@ -398,8 +453,8 @@ $("replay").onclick=()=>{ $("dossier").close();review(0,true); };
 $("again").onclick=()=>newGame();
 $("daily").onclick=()=>newGame(true);
 $("night").onclick=()=>{
-  G.night=!G.night;
-  $("night").textContent=G.night?"Day view":"Night view";
+  setLighting(!G.night);
+  if(G.st)saveNextScene();
   if(G.st)render();
 };
 
@@ -418,12 +473,8 @@ $("crowd").onchange = () => {
   else if (!G.st || G.st.done) newGame();
 };
 function cellFromEvent(e) {
-  const c = $("arena"), r = c.getBoundingClientRect();
-  return [Math.floor((e.clientX - r.left) * (c.width / r.width) / G.cell)-G.scene.padX, Math.floor((e.clientY - r.top) * (c.height / r.height) / G.cell)-G.scene.padY];
-}
-function cellFloat(e) {
-  const c = $("arena"), r = c.getBoundingClientRect();
-  return [(e.clientX - r.left) * (c.width / r.width) / G.cell - G.scene.padX, (e.clientY - r.top) * (c.height / r.height) / G.cell - G.scene.padY];
+  const [u,v]=G.view.point(e).map(Math.floor);
+  return [G.geo.width-1-v,u];
 }
 function tileOf([x, y]) {
   const distances = G.geo.pulse_centers.map(([px,py]) => (px-x)**2+(py-y)**2);
@@ -436,15 +487,21 @@ function tileOf([x, y]) {
 function pick(e) {
   if (fx.aiming() || G.cursor!=null || !G.st || G.st.done) return;
   const p = cellFromEvent(e), st = G.st;
-  if (p[0]<0||p[1]<0||p[0]>=G.geo.width||p[1]>=G.geo.height) return;
-  if (hiderMode()) return hiderPick(p);
-  let dot = -1, bd = 1.6;  // nearest runner within ~1.5 cells (easier on touch screens)
-  const q = cellFloat(e);
-  (G.drawn || st.positions).forEach(([x, y], s) => { const d = Math.hypot(x + .5 - q[0], y + .5 - q[1]); if (d < bd) { bd = d; dot = s; } });
-  if (dot >= 0) { G.sel = dot; G.target = -1; }
+  const outside = p[0]<0||p[1]<0||p[0]>=G.geo.width||p[1]>=G.geo.height;
+  if (hiderMode()) return outside ? undefined : hiderPick(p);
+  // Hit-test in display space against the drawn body (feet at row+0.89, head ~1.05 rows above), not the ground cell.
+  let dot = -1, bd = e.pointerType === "mouse" ? 0.75 : 1.1;
+  const [u, v] = G.view.point(e);
+  (G.drawn || st.positions).map(displayCell).forEach(([x, y], s) => {
+    const dy = v < y - .16 ? v - (y - .16) : v > y + .89 ? v - (y + .89) : 0;
+    const d = Math.hypot(u - (x + .5), dy * 1.4);
+    if (d < bd) { bd = d; dot = s; }
+  });
+  if (dot < 0 && outside) return;
+  if (dot >= 0) { G.view.follow(); G.sel = dot; G.target = -1; }
   else { const t = tileOf(p); G.sel = -1; G.target = G.target === t ? -1 : t; }
   plog.input(dot >= 0 ? "select" : "aim", dot >= 0 ? { slot: dot } : { tile: G.target, cell: p }, st.t);
-  book.update(); updateBar(); render();
+  updateBar(); render();
 }
 const pulseTile = () => !G.st ? -1 : G.sel >= 0 ? tileOf(G.st.positions[G.sel]) : G.target;
 
@@ -461,7 +518,7 @@ function actionState() {
     pull:   { why: off ? "-" : !R.pull ? "Not available" : pulseWhy, badge: st.pulse_cd > 0 ? String(st.pulse_cd) : String(st.charges), cd: st.pulse_cd > 0, ok: `Pull pulse · ${st.charges} left` },
   };
 }
-const ACT = { accuse: "aAccuse", track: "aTrack", push: "aPush", pull: "aPull" };
+const ACT = { accuse: "aAccuse", push: "aPush" };
 function updateBar() {
   if (!G.st) return;
   const hm = hiderMode();
@@ -476,15 +533,13 @@ function updateBar() {
     const badge = b.querySelector(".badge");
     badge.textContent = a.badge; badge.classList.toggle("cd", a.cd);
   }
-  $("aPull").hidden = !G.geo.rules.pull;
-  $("aTrack").hidden = !G.geo.rules.track;
   const t = $("target");
   if (G.cursor!=null) t.textContent = "Review · actions are off";
   else if (st.done) t.textContent = "Case closed";
   else if (G.pending) t.textContent = `Queued for next tick: ${G.pending.kind} ${G.pending.kind === "track" || G.pending.kind === "accuse" ? nameOf(G.pending.arg) : "near the " + nearStation(G.pending.arg)}`;
   else if (G.sel >= 0) t.innerHTML = `<span class="chip" style="background:${slotColor(G.sel)}"></span> <b>${nameOf(G.sel)}</b>${st.cleared.includes(G.sel) ? " · cleared" : ""} · pulse hits the area around them`;
   else if (G.target >= 0) t.textContent = `Pulse aimed near the ${nearStation(G.target)}`;
-  else t.textContent = "Tap a runner or the ground";
+  else t.textContent = "Tap to select. Scroll or pinch to zoom.";
 }
 
 function hiderBar() {
@@ -500,7 +555,7 @@ function hiderBar() {
 }
 
 function act(kind) {
-  if (hiderMode() || $(ACT[kind]).disabled) return;
+  if (!G.st || hiderMode() || actionState()[kind].why) return;
   plog.input("action", { kind, slot: G.sel, tile: pulseTile(), playing: G.playing }, G.st.t);
   const resume = G.playing;
   if (kind === "accuse") {
@@ -527,14 +582,12 @@ function act(kind) {
 }
 function fire(arg,resume) {
     $("btnNew").disabled=$("daily").disabled=true;
-    $("inspector").inert=true;
     // Keep the simulation paused until impact, then apply exactly one normal action.
     $("btnPlay").disabled = $("btnStep").disabled = $("aPlay").disabled = true;
     audio.trigger(matchMedia("(prefers-reduced-motion: reduce)").matches ? .14 : .754);
     fx.aim(arg, () => {
       $("btnPlay").disabled = $("btnStep").disabled = $("aPlay").disabled = false;
       $("btnNew").disabled=$("daily").disabled=false;
-      $("inspector").inert=false;
       submit("accuse",arg);
       if (resume && !G.st.done) play();
       timeline();
@@ -543,7 +596,7 @@ function fire(arg,resume) {
 }
 for (const [k, id] of Object.entries(ACT)) {
   $(id).onclick = () => act(k);
-  if (k === "push" || k === "pull") {
+  if (k === "push") {
     $(id).onpointerenter = () => { G.hoverPulse = true; render(); };
     $(id).onpointerleave = () => { G.hoverPulse = false; render(); };
   }
@@ -638,17 +691,31 @@ function hiderReport() {
 
 /* Full screen: the board fills the screen with the action bar at the bottom. Uses the Fullscreen API where it exists
    (Android, desktop) and a fixed full-window layout everywhere (iPhone Safari has no page fullscreen). */
-function setFull(on) {
+const phoneLandscape=matchMedia("(pointer:coarse) and (orientation:landscape) and (max-height:600px)");
+let autoFull=false;
+function setFull(on, automatic=false) {
+  autoFull=automatic && on;
   document.body.classList.toggle("full", on);
   $("aFull").querySelector("span").textContent = on ? "Exit" : "Full";
   $("aFull").title = on ? "Leave full screen (F)" : "Full screen (F)";
-  if (on && document.documentElement.requestFullscreen && !document.fullscreenElement) {
+  if (on && !automatic && document.documentElement.requestFullscreen && !document.fullscreenElement) {
     document.documentElement.requestFullscreen({ navigationUI: "hide" }).then(() => {
-      try { screen.orientation.lock("portrait").catch(() => {}); } catch (e) { /* not supported */ }
+      if(document.fullscreenElement && matchMedia("(pointer:coarse)").matches)
+        screen.orientation?.lock?.("landscape").catch(()=>{});
     }).catch(() => {});
   } else if (!on && document.fullscreenElement) document.exitFullscreen().catch(() => {});
+  if(!on && screen.orientation?.unlock){
+    try { screen.orientation.unlock(); } catch { /* unavailable in some mobile browsers */ }
+  }
   if (G.fit) G.fit();
 }
+// Rotation alone cannot request native fullscreen. Use the same edge-to-edge layout.
+function matchRotation(){
+  if(phoneLandscape.matches && !document.body.classList.contains("full"))setFull(true,true);
+  else if(!phoneLandscape.matches && autoFull)setFull(false);
+}
+phoneLandscape.addEventListener("change",matchRotation);
+matchRotation();
 $("aFull").onclick = () => { const on = !document.body.classList.contains("full"); plog.input("full", { on }, G.st && G.st.t); setFull(on); };
 document.addEventListener("fullscreenchange", () => { if (!document.fullscreenElement && document.body.classList.contains("full")) setFull(false); });
 
@@ -658,10 +725,10 @@ $("arena").addEventListener("contextmenu",e=>{
   if(!G.st || G.st.done || G.cursor!=null || fx.aiming() || hiderMode())return;
   const [x,y]=cellFromEvent(e);
   const slot=G.st.positions.findIndex(p=>p[0]===x && p[1]===y);
-  if(slot>=0){G.sel=slot;G.target=-1;book.mark(slot,"High");plog.input("mark",{slot,mark:"High",via:"right-click"},G.st.t);updateBar();render();}
+  if(slot>=0){G.sel=slot;G.target=-1;const mark=report.toggleMark(slot);plog.input("mark",{slot,mark,via:"right-click"},G.st.t);updateBar();render();}
 });
 document.addEventListener("keydown", (e) => {  // Space = play / pause, M = sound, F = full screen, A / T / P / L = actions
-  if (e.target.closest("input,select,textarea,dialog") || fx.aiming() || e.ctrlKey || e.metaKey || e.altKey) return;
+  if (G.loading || e.target.closest("input,select,textarea,dialog") || fx.aiming() || e.ctrlKey || e.metaKey || e.altKey) return;
   if (G.cursor!=null && e.key===" ") { e.preventDefault(); $("reviewPlay").click(); return; }
   if (e.key === " ") { e.preventDefault(); $("btnPlay").click(); }
   const k = e.key.toLowerCase();
@@ -670,7 +737,8 @@ document.addEventListener("keydown", (e) => {  // Space = play / pause, M = soun
   if (k === "escape" && document.body.classList.contains("full")) setFull(false);
   if (hiderMode()) {
     const m = { arrowup: 1, w: 1, arrowright: 3, d: 3, arrowdown: 5, x: 5, arrowleft: 7, a: 7, e: 2, c: 4, z: 6, q: 8, s: 0, ".": 0 }[k];
-    if (m !== undefined) { e.preventDefault(); stepKey(m); }
+    // Screen up points along world +x after the quarter turn.
+    if (m !== undefined) { e.preventDefault(); stepKey(m===0?0:1+(m+1)%8); }
     return;
   }
   const a = { a: "accuse", t: "track", p: "push", l: "pull" }[k];
@@ -678,33 +746,64 @@ document.addEventListener("keydown", (e) => {  // Space = play / pause, M = soun
 });
 
 /* ------------------------------------------------------------------ drawing */
-/* 8 validated categorical hues for dots 0-7; dots 8+ are neutral grey (their name badge tells them apart) */
-const slotColor = (s) => (s < 8 ? css(`--slot-${s + 1}`) : css("--dot-extra"));
+const extraColors = ["#13c3ea", "#b055d6", "#bc6744"];
+const slotColor = s => s < 8 ? css("--slot-"+(s+1)) : extraColors[s-8] || css("--dot-extra");
+
+// A split shoe sole, toe pointing up. Mirror the arch for the other foot.
+const sole = new Path2D("M-5 1 C-9 -8 -5 -15 1 -14 C8 -13 8 -5 4 1 Z M-4 5 L4 5 Q7 14 0 14 Q-6 14 -4 5 Z");
+function footprints(ctx, points, cell, color, size, opacity, progress, end=points.length-1) {
+  ctx.save();
+  ctx.fillStyle=color;
+  ctx.strokeStyle=G.night?"#e2f4ff":"#142033";
+  ctx.lineWidth=1.9;
+  ctx.lineJoin="round";
+  for(let i=1;i<=end;i++){
+    const [ax,ay]=points[i-1], [bx,by]=points[i];
+    const dx=bx-ax, dy=by-ay;
+    if(!dx && !dy)continue;
+    const age=points.length-1-i;
+    ctx.globalAlpha=opacity*(.45+.55*Math.exp(-age/18));
+    // Fixed landings per segment keep the gait stable when the history window slides.
+    ctx.save();
+    ctx.translate((ax+.5)*cell,(ay+.5)*cell);
+    ctx.rotate(Math.atan2(dx,-dy));
+    const stride=Math.hypot(dx,dy)*cell;
+    for(const side of [-1,1]){
+      const phase=side < 0 ? .25 : .75;
+      if(!age && phase>progress)break;
+      ctx.save();
+      ctx.translate(side*cell*.16,-phase*stride);
+      ctx.rotate(side*.1);
+      ctx.scale(side*cell*size/60,cell*size/60);
+      ctx.stroke(sole);
+      ctx.fill(sole);
+      ctx.restore();
+    }
+    ctx.restore();
+  }
+  ctx.restore();
+}
 
 function render() {
-  if(!G.st)return;
-  const geo=G.geo, reviewing=G.cursor!=null, k=G.cursor??G.frames.length-1;
+  if(!G.st || G.loading)return;
+  const geo=G.display, reviewing=G.cursor!=null, k=G.cursor??G.frames.length-1;
   const st=G.frames[k], c=$("arena"), ctx=c.getContext("2d"), cs=G.cell;
   const cleared=new Set(st.cleared);
   const now=performance.now();
   const glide=G.replaying&&k>0?Math.min(1,(now-G.frameTime)/(G.st.done?140:320)):1;
   const f=reviewing?glide:Math.min(1,Math.max(0,(fx.motionTime(now)-G.tickAt)/G.tickDur));
   const origin=reviewing?G.hist[Math.max(0,k-1)]:G.prev;
-  const at=i=>origin[i].map((v,j)=>v+(st.positions[i][j]-v)*f);
+  const worldAt=i=>origin[i].map((v,j)=>v+(st.positions[i][j]-v)*f);
+  const at=i=>displayCell(worldAt(i));
   const reveal=G.st.done?G.st.reveal:null;
   const zoom=fx.camera(now,at,reveal && !reviewing?reveal.hider_slot:-1,G.revealAt);
+  const view=G.view.frame(geo,st,at,G.sel,zoom);
   ctx.save();
-  if(zoom){
-    const [x,y]=zoom.point;
-    const z=zoom.scale;
-    ctx.translate(Math.min(0,Math.max(c.width*(1-z),c.width/2-(x+.5+G.scene.padX)*cs*z)),
-                  Math.min(0,Math.max(c.height*(1-z),c.height/2-(y+.5+G.scene.padY)*cs*z)));
-    ctx.scale(z,z);
-    ctx.filter="saturate(22%) brightness(74%)";
-  }
-  ctx.drawImage(G.night?G.scene.night:G.scene.background,(G.scene.padX-G.scene.fullPad)*cs,0);
+  ctx.scale(view.scale,view.scale);
+  ctx.translate(-view.x*cs,-view.y*cs);
+  if(zoom)ctx.filter="saturate(22%) brightness(74%)";
+  ctx.drawImage(G.night?G.scene.night:G.scene.background,-G.scene.fullPad*cs,-G.scene.padY*cs);
   ctx.filter="none";
-  ctx.translate(G.scene.padX*cs,G.scene.padY*cs);
   G.scene.ambient(ctx,fx.motionTime(now),G.night);
   const me = st.me;  // only in role "hider": the human's own private view
   const mission = reveal ? reveal.mission : me ? me.mission : [];
@@ -743,26 +842,27 @@ function render() {
     ctx.fillStyle = css("--pulse"); ctx.font = `700 ${cs * 0.3}px system-ui`; ctx.textAlign = "center"; ctx.textBaseline = "middle";
     ctx.fillText(pull ? "PULL" : "PUSH", (px + .5) * cs, (py + .5) * cs); ctx.globalAlpha = 1;
   });
-  const trail = (slot, from, color, width, alpha, dash, path) => {
-    const pts = path || G.hist.slice(from,k+1).map((f) => f[slot]);
-    if (pts.length < 2) return;
-    ctx.globalAlpha = alpha; ctx.strokeStyle = color; ctx.lineWidth = width; ctx.lineJoin = "round"; ctx.setLineDash(dash || []);
-    ctx.beginPath();
-    pts.forEach(([x, y], i) => (i ? ctx.lineTo((x + .5) * cs, (y + .5) * cs) : ctx.moveTo((x + .5) * cs, (y + .5) * cs)));
-    ctx.stroke(); ctx.globalAlpha = 1; ctx.setLineDash([]);
-  };
-  const lastTrack = st.events.filter((e) => e.type === "track").pop();
+  const lastTrack = st.events.filter(e=>e.type==="track").pop();
   const hiderSlot = reveal ? reveal.hider_slot : -1;
-  if (reveal) trail(reveal.hider_slot, 0, G.night?"#ff92a7":"#b32851", 5, 0.95, [], reveal.path.slice(0,k+1));
-
-  if (st.tracked >= 0 && lastTrack) trail(st.tracked, lastTrack.t, slotColor(st.tracked), 4, 0.9);
-  if (!reveal && G.sel >= 0) trail(G.sel, Math.max(0, k - TRAIL), slotColor(G.sel), 2.5, 0.75);
+  const history = (slot,from)=>G.hist.slice(from,k+1).map(frame=>displayCell(frame[slot]));
+  if(!reveal && G.sel>=0){
+    // The active track below draws its own steps. Keep the earlier selection trail.
+    const start=Math.max(0,k-TRAIL);
+    const end=st.tracked===G.sel && lastTrack ? lastTrack.t : k;
+    footprints(ctx,history(G.sel,start),cs,slotColor(G.sel),.91,.92,f,end-start);
+  }
+  if(st.tracked>=0 && lastTrack && st.tracked!==hiderSlot){
+    footprints(ctx,history(st.tracked,lastTrack.t),cs,slotColor(st.tracked),1,1,f);
+  }
+  if(reveal){
+    footprints(ctx,reveal.path.slice(0,k+1).map(displayCell),cs,G.night?"#ff92a7":"#cf224c",1.05,1,f);
+  }
   const dir=reviewing?st.positions.map(([x,y],i)=>{
     const [a,b]=G.hist[Math.max(0,k-1)][i];return Math.atan2(x-a,y-b);
   }):G.dir;
   const walking=reviewing?st.positions.map(([x,y],i)=>origin[i][0]!==x||origin[i][1]!==y):G.moving;
-  const anim = animate3d(now, k, at, dir, walking, f, reviewing);
-  G.scene.crowd(ctx,st.positions.length,at,anim.face,G.walkW,G.odo,fx.motionTime(now),anim.gest);
+  const anim = animate3d(now, k, worldAt, dir, walking, f, reviewing);
+  G.scene.crowd(ctx,st.positions.length,at,anim.face.map(angle=>angle+Math.PI/2),G.walkW,G.odo,fx.motionTime(now),anim.gest);
   const order = st.positions.map((_, i) => i).sort((p, q) => at(p)[1] - at(q)[1]);  // draw back-to-front
   order.forEach((s) => {
     const [fx, fy] = at(s);
@@ -770,11 +870,11 @@ function render() {
     const bx = cx + cs*.32, by = cy - cs*.55;
     ctx.beginPath();ctx.arc(bx,by,cs*.28,0,Math.PI*2);
     ctx.fillStyle=cl?"#666":"#142539";ctx.fill();
-    ctx.strokeStyle=book.color(s)||slotColor(s);ctx.lineWidth=book.color(s)?6:3;ctx.stroke();
+    ctx.strokeStyle=report.color(s)||slotColor(s);ctx.lineWidth=report.color(s)?6:3;ctx.stroke();
     ctx.fillStyle="#fff";ctx.font="800 "+cs*.36+"px system-ui";ctx.textAlign="center";ctx.textBaseline="middle";
     ctx.fillText(nameOf(s)[0],bx,by);
-    if(book.color(s)){
-      ctx.strokeStyle=book.color(s);ctx.lineWidth=4;
+    if(report.color(s)){
+      ctx.strokeStyle=report.color(s);ctx.lineWidth=4;
       ctx.beginPath();ctx.ellipse(cx,cy+.32*cs,.48*cs,.21*cs,0,0,Math.PI*2);ctx.stroke();
     }
     if (cl) {
@@ -801,12 +901,12 @@ function render() {
     if (s === G.sel && !(me && s === me.slot)) { ctx.strokeStyle = css("--accent"); ctx.lineWidth = 2.5; ctx.beginPath(); ctx.arc(cx, cy, r + 9, 0, 2 * Math.PI); ctx.stroke(); }
   });
   if (me && G.goal && !reviewing && !G.st.done) {  // where the human Hider is walking to
-    const [gx, gy] = G.goal;
+    const [gx, gy] = displayCell(G.goal);
     ctx.strokeStyle = "#ffd34d"; ctx.lineWidth = 2.5; ctx.setLineDash([5, 4]);
     ctx.beginPath(); ctx.arc((gx + .5) * cs, (gy + .5) * cs, cs * .36, 0, 2 * Math.PI); ctx.stroke(); ctx.setLineDash([]);
     ctx.fillStyle = "#ffd34d"; ctx.beginPath(); ctx.arc((gx + .5) * cs, (gy + .5) * cs, cs * .08, 0, 2 * Math.PI); ctx.fill();
   }
-  bubbles(ctx, anim.say, at, cs, now);
+  bubbles(ctx, anim.say, at, cs, now, view);
   fx.crosshair(ctx,at,cs,now);
   ctx.restore();
   if(G.panelState!==st || G.panelSelection!==G.sel || G.panelCursor!==G.cursor || G.panelPending!==G.pending || G.panelTarget!==G.target){
@@ -861,7 +961,7 @@ function animate3d(now, k, at, dir, walking, f, reviewing) {
       const lag = i < c.p ? 0 : 260;  // the partner answers a moment later
       if (c.still) want = Math.atan2(px - pos[i][0], py - pos[i][1]);  // standing: face each other and gesture
       if (c.still) gest[i] = { clip: c.n === 0 ? ((i + k) % 2 ? "interact-left" : "interact-right") : (hash(Math.min(i, c.p), Math.max(i, c.p), k) + i) % 2 ? "emote-yes" : "emote-no", at: start + 120 + lag };
-      const h = hash(i, c.p, k), dx = pos[i][0] - px;
+      const h = hash(i, c.p, k), dx = pos[i][1] - py;
       const place = { side: Math.abs(dx) > .3 ? Math.sign(dx) : i < c.p ? -1 : 1, up: Math.abs(dx) <= .3 && i > c.p ? 1 : 0 };
       if (c.n === 0) say[i] = { text: GREET[h % GREET.length], at: start + 120 + lag, ...place };
       else if ((c.n + (i < c.p ? 0 : 1)) % 2 === 0) say[i] = { text: TALK[h % TALK.length], at: start + 200, ...place };
@@ -881,7 +981,7 @@ function animate3d(now, k, at, dir, walking, f, reviewing) {
   G.drawn = pos; G.drawnK = k; G.animBusy = busy;
   return { face: G.face, gest, say: G.speech };
 }
-function bubbles(ctx, say, at, cs, now) {
+function bubbles(ctx, say, at, cs, now, view) {
   say.forEach((b, i) => {
     if (!b) return;
     const t = now - b.at, life = 1700;
@@ -892,7 +992,7 @@ function bubbles(ctx, say, at, cs, now) {
     const w = ctx.measureText(b.text).width + cs * .36, h = cs * .56;
     const [x, y] = at(i), head = (x + .5) * cs;
     // beside the head, on the side away from the partner; stacked if both share a column
-    const cx = Math.min(ctx.canvas.width - G.scene.padX * cs - w / 2, Math.max(w / 2 - G.scene.padX * cs, head + b.side * (w / 2 - cs * .12)));
+    const cx = Math.min((view.x + view.w) * cs - w / 2, Math.max(w / 2 + view.x * cs, head + b.side * (w / 2 - cs * .12)));
     const top = (y - .55) * cs - b.up * (h + 3) - (1 - Math.min(1, t / 160)) * 6;
     const tail = Math.max(cx - w / 2 + 8, Math.min(cx + w / 2 - 8, head));
     ctx.fillStyle = "#fffdf6"; ctx.strokeStyle = "#1c1c22"; ctx.lineWidth = 1.5;
@@ -923,8 +1023,8 @@ function renderPanel(st) {
   $("hPcd").textContent = st.pulse_cd;
   $("hTcd").textContent = st.tracked >= 0 ? "on" : st.track_cd;
   $("selInfo").innerHTML = G.sel >= 0
-    ? `<span class="chip" style="background:${slotColor(G.sel)}"></span> ${nameOf(G.sel)}${st.cleared.includes(G.sel) ? " (cleared)" : ""} · trail = last ${TRAIL} ticks`
-    : "Select a runner to track or accuse. Select the ground to send a pulse.";
+    ? `<span class="chip" style="background:${slotColor(G.sel)}"></span> ${nameOf(G.sel)}${st.cleared.includes(G.sel) ? " (cleared)" : ""} · footprints from the last ${TRAIL} ticks`
+    : "Select a runner to see footprints or accuse. Select the ground to aim a push pulse.";
   if (hiderMode() && st.me) {
     const me = st.me, need = G.geo.rules.dwell_required;
     $("selInfo").innerHTML = "You are the Hider. Tap where to walk; tap yourself or <b>Stay</b> to stand still. Arrow keys / WASD step once.";
@@ -960,9 +1060,9 @@ function rr(ctx, x, y, w, h, r) {
 }
 
 /* ?autotest: play one game with random legal actions and report in the title (used by the local smoke test) */
-function autotest() {
+async function autotest() {
   $("seed").value = 12345; $("seed").dataset.auto = "0";
-  newGame();
+  await newGame();
   G.scored = false;
   let n = 0;
   if (hiderMode()) {  // walk the mission like a greedy Hider; the AI Detector acts on its own
@@ -988,7 +1088,7 @@ function autotest() {
 // Review consumes stored public frames only. Never call the simulator while scrubbing.
 let lastFrame=0,lastTick=-1;
 function animate(now){
-  if(G.st && !document.hidden){
+  if(G.st && !G.loading && !document.hidden){
     if(G.replaying && now-G.frameTime>=(G.st.done?140:320)){
       G.frameTime=now;
       if(G.cursor<G.frames.length-1)G.cursor++;

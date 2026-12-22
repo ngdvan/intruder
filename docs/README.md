@@ -6,6 +6,8 @@ The game uses the export's model/ and py/, plus sound.js and play.css (base CSS)
 
 ## Asset sources
 
+City Plaza and Castle Courtyard use [Rectangular Paving](https://polyhaven.com/a/rectangular_paving) and [Cobblestone 02](https://polyhaven.com/a/cobblestone_02) from Poly Haven (CC0). The 1K diffuse textures are stored in assets/polyhaven/.
+
 All GLBs and their matching texture maps are Kenney CC0 assets from [shorepine/kenney](https://github.com/shorepine/kenney/tree/3694c6879e487c108f55677be7dd2ca75b07cc3b/3d). Subdirectory names match the upstream packs.
 
 - City Commercial and City Roads provide buildings, parasols, lights, streets and paving.
@@ -16,17 +18,23 @@ All GLBs and their matching texture maps are Kenney CC0 assets from [shorepine/k
 
 There is no build step. Check play, pause, movement, pulses, tracking, accusations and restart after changes to the exported web game.
 
+## Camera controls
+
+Each case opens on the entire plaza in landscape. The display rotates the grid a quarter turn counterclockwise, keeping simulation coordinates and logs unchanged. On phones, turn sideways to use the full window with controls on the right. Turn back to restore the regular layout. Full requests native fullscreen and landscape orientation where supported.
+
+Scroll the mouse wheel or pinch with two fingers to zoom from 1x to 4x. Drag the plaza to pan. Tap the top-right minimap to inspect an area at 2x from the full view, or drag it to pan while zoomed in. Mint outlines the visible area, amber squares mark stations and white dots show runners. Selecting a runner follows them in yellow. In Hider mode your runner is highlighted. Manual panning suspends following. Focus the minimap and use arrow keys to pan or Enter to resume following.
+
 ## Detective controls
 
-Tap a runner to select it (Accuse, Track, or a pulse around it) or tap the ground to aim a pulse, then use the icon buttons under the map. The game keeps running; the action applies on the next tick. Full (F) switches to full-screen play: clock, map and action bar only. Keys: A accuse, T track, P push, L pull, Space play / pause. Select a name in the Notebook to inspect a runner. The three suspicion levels and personal notes are local to the case. Right-click a runner for a high suspicion mark. Pin up to three names and compare station visits in observed ticks. Predictions resolve on the next entry, including a return after leaving. No mission credit is known during play.
+Tap a runner to see their footprints or select them for Accuse or Push. Tap the ground to aim a push pulse. Right-click a runner to toggle a suspicion mark. Actions apply on the next tick. Keyboard controls are A for Accuse, P for Push, T for Track, L for Pull, Space for play or pause and F for full screen.
 
 Rewind pauses the simulation. Scrub the last 15 ticks, then choose Live to return to the current position. Press Play to resume. The final shot requires confirmation. After termination the report shows the actual route, credit ticks and investigation history. Replay shows the entire case. The timeline is indexed by frames, starting with the spawn frame. An action at tick t produces frame t+1.
 
-The local record awards 40 XP for catching the Hider or 20 for preventing escape at the deadline, plus 15 for a first-shot catch. Correct predictions add 5 each, up to 15 per case. Ranks advance at 100, 350 and 800 XP. Daily case uses the UTC date as a seed and four NPCs. Its first completion each day counts. The record lives in browser local storage.
+The local record awards 40 XP for catching the Hider or 20 for preventing escape at the deadline, plus 15 for a first-shot catch. Ranks advance at 100, 350 and 800 XP. Daily case uses the UTC date as a seed and four NPCs. Its first completion each day counts. The record lives in browser local storage.
 
 ## Map themes (visual only)
 
-Choose Map in the settings card, or open `?map=city|harbor|winter|haunted|castle|space`. The choice is remembered in this browser and can be changed mid-case. Every theme dresses the same exported grid: the walls, the six station cells, spawns, rules and the trained Hider do not change. Only models, ground colours, lighting and station names differ. The station letters A–F keep their cells in every theme, for example the Fountain cell becomes the Watchtower in Pirate Harbor. Themes are for human playtests and play no part in training or evaluation.
+Choose Map in the settings card, or open `?map=city|harbor|winter|haunted|castle|space`. Every new case switches maps and alternates day and night. The 12-case cycle shows each theme in both lighting modes. Manual changes set the starting point for the next case. The browser remembers the next scene across reloads. A map URL opens that theme in daylight. Every theme dresses the same exported grid: the walls, the six station cells, spawns, rules and the trained Hider do not change. Only models, ground colours, lighting and station names differ. The station letters A–F keep their cells in every theme, for example the Fountain cell becomes the Watchtower in Pirate Harbor. Themes are for human playtests and play no part in training or evaluation.
 
 ## Crowd animation (visual only)
 
@@ -40,6 +48,10 @@ The game loads rules.json and plaza_game.py alongside the exported Python packag
 
 Choose Hider in the role menu (or open `?role=hider`). You control one runner (gold ring, "YOU"); the mission card shows your three stations in order, and the next one is highlighted on the map. Tap a cell to walk there (shortest path, one step per tick), or use the arrows / WASD, QEZC for diagonals and S or the Stay button to wait. Stand on a station for 3 ticks to credit it, then survive 5 more ticks to escape. The trained AI Detector (model/detector.npz) acts on public observations only, the same ones a human Detector sees. You win by escaping or when the Detector's last guess misses; if the clock runs out before you escape, the Detector wins.
 
-## Playtest logs
+## Optional movement sharing
+
+See [Worker setup and dataset export](../collection/README.md). When configured, **Share gameplay to improve AI agents** applies from the next case. Only the separate opt-in movement dataset is eligible for future agent improvement. No earlier logs are uploaded. The local playtest server operates independently.
+
+## Local playtest logs
 
 Each case is recorded by playlog.js (schema `anomaly.playlog/1`): setup (seed, crowd, rules, models, geometry), every tick (your action, the AI action, public positions, events, and in Hider mode your own mission state), UI inputs with timestamps, and the result with the revelation. The browser keeps the last 40 cases in local storage (Settings → Download logs as .jsonl, or Clear). Started with `python -m anomaly.cli playtest`, the page also posts each case to the local server, which writes `anomaly/runs/playtests/logs/` and a replay under `replays/` for the web/ viewer. A case left mid-game is saved as abandoned. `python -m anomaly.cli playtests [files.jsonl]` prints a table and writes summary.csv. Enter a tester name in Settings to tag cases. Logs are for observing human play only.

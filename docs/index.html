@@ -7,42 +7,17 @@
 <meta name="description" content="Play the Detector against a reinforcement-learning Hider: one of the runners has a secret mission. Find it before it escapes.">
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="play.css?v=16"><link rel="stylesheet" href="plaza.css?v=16">
-<link rel="stylesheet" href="casebook.css?v=16">
+<link rel="stylesheet" href="casebook.css?v=22">
 </head>
 <body>
 <header class="topbar">
   <div class="brand">ANOMALY <span class="muted">/ &nbsp; <span id="mapName">CITY PLAZA</span></span></div>
   <div class="spacer"></div>
+  <a class="muted small" id="updated" href="https://github.com/ngdvan/intruder/commits/main/docs" target="_blank" rel="noopener" title="Last commit to the web game" style="margin-right:12px;font-size:12px;color:inherit"></a>
   <div class="score" id="score" title="Your record against the trained Hider (this browser only)"></div>
 </header>
 
 <main class="layout">
-  <aside class="casebook">
-    <section class="card" id="missionCard">
-      <h3>Your mission</h3>
-      <ol id="missionInfo"></ol>
-      <p class="muted" id="missionTip">Walk to each station in order and stand on it. Move like the crowd: the Detector sees every position, never who you are.</p>
-    </section>
-    <section class="card notebook">
-      <div class="row"><h3>Notebook</h3><span id="pinCount"></span></div>
-      <div id="roster"></div>
-      <div id="inspector" hidden>
-        <div class="row"><strong id="person"></strong><button id="pin">Pin</button></div>
-        <div id="marks" class="row" aria-label="Suspicion level">
-          <button data-mark="High">High</button><button data-mark="Watch">Watch</button>
-          <button data-mark="Low">Low</button><button data-mark="">Clear</button>
-        </div>
-        <p id="visits"></p>
-        <textarea id="note" placeholder="Your notes…" maxlength="220" aria-label="Personal notes"></textarea>
-        <label for="forecast">Predict the next arrival</label>
-        <div class="row"><select id="forecast"></select><button id="predict">Predict</button></div>
-        <div id="forecastStatus"></div>
-      </div>
-      <p id="pickHint">Select a runner to mark suspicion, take notes or predict their next stop.</p>
-    </section>
-    <section class="card notebook"><h3>Pinned suspects</h3><div id="pins"></div></section>
-    <section class="card"><h3>Detective record</h3><div id="career"></div></section>
-  </aside>
   <section class="board">
     <div class="toolbar">
       <label class="field role">Play as
@@ -64,7 +39,8 @@
     <div class="row strip"><strong id="clock">Preparing…</strong><button id="night">Night view</button></div>
     <progress id="timeLeft" aria-label="Time remaining" max="1" value="1"></progress>
     <div class="canvas-wrap">
-      <canvas id="arena" width="600" height="1080" aria-label="Game board"></canvas>
+      <canvas id="arena" width="1260" height="840" aria-label="Game board. Scroll or pinch to zoom, drag to pan."></canvas>
+      <canvas id="minimap" hidden tabindex="0" aria-label="Plaza overview. Tap, drag or use arrow keys to pan. Enter to follow selection." title="Pan here or drag the plaza · Enter to follow selection"></canvas>
       <div id="banner" role="status" hidden></div>
       <div id="overlay" class="overlay">
         <div class="overlay-card">
@@ -80,9 +56,7 @@
         <button class="act" id="aPlay" disabled title="Play / pause (Space)"><svg viewBox="0 0 24 24" aria-hidden="true"><path class="i-play" d="M8 5v14l11-7z"/><path class="i-pause" d="M8 5v14M16 5v14"/></svg><span>Play</span></button>
         <button class="act" id="aStay" hidden title="Stay on this cell (S). Stand on a station for its dwell count."><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="6.5" y="6.5" width="11" height="11" rx="2.5"/></svg><span>Stay</span></button>
         <button class="act danger" id="aAccuse" disabled title="Accuse the selected runner"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="7.5"/><path d="M12 1.5v5M12 17.5v5M1.5 12h5M17.5 12h5"/><circle cx="12" cy="12" r="1.2" class="dot"/></svg><span>Accuse</span><b class="badge" id="bAccuse"></b></button>
-        <button class="act" id="aTrack" disabled title="Track the selected runner"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.6-6.5 10-6.5S22 12 22 12s-3.6 6.5-10 6.5S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg><span>Track</span><b class="badge" id="bTrack"></b></button>
         <button class="act" id="aPush" disabled title="Push pulse at the selected spot"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="2" class="dot"/><path d="M12 8V2M9.5 4.5 12 2l2.5 2.5M12 16v6M9.5 19.5 12 22l2.5-2.5M8 12H2M4.5 9.5 2 12l2.5 2.5M16 12h6M19.5 9.5 22 12l-2.5 2.5"/></svg><span>Push</span><b class="badge" id="bPush"></b></button>
-        <button class="act" id="aPull" disabled title="Pull pulse at the selected spot"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="2" class="dot"/><path d="M12 2v6M9.5 5.5 12 8l2.5-2.5M12 22v-6M9.5 18.5 12 16l2.5 2.5M2 12h6M5.5 9.5 8 12l-2.5 2.5M22 12h-6M18.5 9.5 16 12l2.5 2.5"/></svg><span>Pull</span><b class="badge" id="bPull"></b></button>
         <button class="act" id="aFull" title="Full screen (F)"><svg viewBox="0 0 24 24" aria-hidden="true"><path class="i-enter" d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/><path class="i-exit" d="M9 4v5H4M15 4v5h5M20 15h-5v5M4 15h5v5"/></svg><span>Full</span></button>
       </div>
     </div>
@@ -97,6 +71,11 @@
   </section>
 
   <aside class="side">
+    <section class="card" id="missionCard">
+      <h3>Your mission</h3>
+      <ol id="missionInfo"></ol>
+      <p class="muted" id="missionTip">Walk to each station in order and stand on it. Move like the crowd: the Detector sees every position, never who you are.</p>
+    </section>
     <div class="brief"><small>DETECTOR &nbsp; / &nbsp; 01</small><h1>Find the intruder</h1>Watch for a runner who stops at three different landmarks before escaping.</div><div class="card hud">
       <div class="stat"><span class="k">Tick</span><span class="v" id="hTick">–</span></div>
       <div class="stat"><span class="k">Guesses</span><span class="v" id="hGuess">–</span></div>
@@ -116,6 +95,7 @@
       <ol id="events" class="events"></ol>
     </div>
 
+    <section class="card"><h3>Detective record</h3><div id="career"></div></section>
     <details class="card rules">
       <summary><h3>How to play</h3></summary>
       <p><span id="nDots">5</span> runners move around the plaza. <span id="nNpc">4</span> are scripted crowd members. <b>One is the Hider</b>, a trained
@@ -130,13 +110,13 @@
         <li><b>Track</b> (25-tick cooldown): highlights one runner's path for 10 ticks.</li>
         <li>You win if you catch the Hider, or if it hasn't escaped by tick 180 (a smaller win). You lose if it escapes.</li>
       </ul>
-      <p class="muted">Tap a runner to select it for Accuse or Track (a pulse then hits the area around it); tap empty ground to aim a pulse there.
+      <p class="muted">Tap a runner to see colored footprints, accuse them or aim a push pulse. Tap empty ground to aim there. Keyboard shortcuts include T for Track and L for Pull.
         Use the buttons under the map; the game keeps running, and your action happens on the next tick. ⛶ Full = full-screen play. Space = play / pause, M = sound.
-        Rewind reviews the last 15 ticks without undoing actions. Predict the next station a runner enters. Leaving and returning counts. Right-click a runner to mark high suspicion. The music speeds up as the clock runs down; it only knows the time, never where the Hider is.</p>
+        Rewind reviews the last 15 ticks without undoing actions. Right-click a runner to add or remove a suspicion mark. The music speeds up as the clock runs down; it only knows the time, never where the Hider is.</p>
     </details>
 
     <div class="card settings"><button id="daily" title="Same seed and five runners all day. First completed case counts, resets at midnight UTC.">Daily case</button>      <label class="field">Map
-        <select id="map" title="Visual theme only: the layout, stations and rules stay the same"></select>
+        <select id="map" title="Maps rotate and lighting alternates each case"></select>
       </label>      <label class="field">Crowd
         <select id="crowd" title="Number of scripted crowd runners (plus 1 Hider)">
           <option value="2">2 NPCs</option><option value="3">3 NPCs</option><option value="4" selected>4 NPCs</option>
@@ -146,6 +126,11 @@
       </label>
       <label class="field">Seed <input id="seed" type="number" min="0" step="1" style="width:7em"></label>
       <label class="field">Tester ID <input id="tester" maxlength="40" placeholder="optional" style="width:9em" title="Stored in this browser and written into your play logs"></label>
+      <section id="sharing" hidden>
+        <label><input type="checkbox" id="contribute" aria-describedby="sharingInfo"> Share gameplay to improve AI agents</label>
+        <p id="sharingInfo">Optional, starting next case. Finished and abandoned games send movements, actions, timing, setup, mission and result to private Cloudflare storage for analysis and future agent training. A random browser ID links your cases. No tester name or notes are sent. Turn off to stop sharing and discard pending uploads. Already sent cases remain stored.</p>
+        <span id="contributionStatus" role="status"></span>
+      </section>
       <div class="logs"><button id="logDl" title="Download every case kept in this browser as JSON Lines">⬇ Play logs</button><button id="logClear" title="Delete the play logs kept in this browser">Clear</button></div>
       <div class="muted small" id="logStatus"></div>
       
@@ -166,6 +151,6 @@
 <script src="https://cdn.jsdelivr.net/pyodide/v0.26.4/full/pyodide.js"></script>
 
 <script src="sound.js?v=16"></script>
-<script type="module" src="game.js?v=16"></script>
+<script type="module" src="game.js?v=24"></script>
 </body>
 </html>

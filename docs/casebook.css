@@ -1,8 +1,7 @@
 
-.layout{grid-template-columns:270px minmax(0,1fr) 304px;gap:16px;max-width:1270px;padding:14px 2vw}
-.casebook,.side{display:flex;flex-direction:column;gap:12px}
-.casebook{min-width:0}
-.casebook p,#pins,#career,#forecastStatus,.casebook label{font-size:13px;color:var(--text-secondary);margin:10px 0 0;overflow-wrap:anywhere}
+.layout{grid-template-columns:minmax(0,1fr) 304px;gap:16px;max-width:1270px;padding:14px 2vw}
+.side{display:flex;flex-direction:column;gap:12px}
+#missionTip,#career{font-size:13px;color:var(--text-secondary);margin:10px 0 0;overflow-wrap:anywhere}
 .row{display:flex;align-items:center;justify-content:space-between;gap:6px}
 button,select{font-size:13px;padding:6px 9px}
 .toolbar{gap:5px;justify-content:center}
@@ -17,20 +16,7 @@ button,select{font-size:13px;padding:6px 9px}
 canvas{max-height:calc(100dvh - 330px)}
 .transport{margin-top:9px}
 #timeline{min-width:42px;flex:1;accent-color:var(--accent);cursor:pointer}
-#roster{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
-#roster button{flex:1;min-width:63px;border-bottom:3px solid var(--mark,var(--border))}
-#inspector{margin-top:14px;border-top:1px solid var(--border);padding-top:12px}
-#inspector .row{margin-top:8px}
-#marks button{border-bottom:3px solid var(--mark,var(--border));flex:1;padding:4px}
-[data-mark=High]{--mark:#ff6874}
-[data-mark=Watch]{--mark:#ffb64b}
-[data-mark=Low]{--mark:#45d6ad}
-button[aria-pressed=true]{background:#354f5b;color:white}
-textarea{width:100%;min-height:52px;background:#0d1921;padding:8px;border:1px solid var(--border);border-radius:7px;color:inherit;resize:vertical;font:inherit;margin-top:8px}
-#pins button{width:100%;text-align:left;margin-top:6px;overflow-wrap:anywhere}
-#forecast{flex:1;min-width:0}
-#predict,#again,#replay{background:var(--accent);color:#0c2127;font-weight:650}
-#pinCount{font-size:12px;color:var(--text-secondary)}
+#again,#replay{background:var(--accent);color:#0c2127;font-weight:650}
 progress{display:block;width:100%;accent-color:var(--accent);height:9px;margin:8px 0}
 #daily{width:100%;color:var(--accent)}
 #banner{position:absolute;top:4%;left:50%;transform:translateX(-50%);max-width:94%;width:max-content;border-radius:9px;background:#101e2eef;border:1px solid #78dfc0;padding:9px 13px;font-weight:650;pointer-events:none}
@@ -48,8 +34,6 @@ dialog .row button{flex:1}
 #confirmLast small{color:#ffbe54}
 @media(max-width:1080px){
 .layout{grid-template-columns:minmax(0,1fr) 285px}
-.board{grid-column:1;grid-row:1}.casebook{grid-column:2;grid-row:1}.side{grid-column:1/-1;display:grid;grid-template-columns:1fr 1fr}
-.hud{grid-column:1/-1;grid-row:1}
 }
 @media(max-width:810px){
 .layout{display:flex;flex-direction:column;gap:10px;padding:9px}
@@ -60,13 +44,10 @@ canvas{max-height:calc(100dvh - 345px)}
 .toolbar button,.toolbar select,.transport button{font-size:12px;padding:4px 6px;min-height:36px}
 #btnPlay{min-width:60px}.toolbar select{width:64px}
 .strip{padding-bottom:5px}.transport{margin-top:4px}
-#clock{font-size:12px}.casebook .card{padding:12px}
+#clock{font-size:12px}
 }
 #timeLeft{margin:0 0 6px;height:5px;accent-color:var(--warning,var(--accent))}
 #hGuess::after{content:attr(data-rounds);margin-left:4px;letter-spacing:1px;vertical-align:2px;font-size:9px}
-#marks button[data-mark=""][aria-pressed=true]{background:var(--surface-1)}
-#visits,#pins{max-height:150px;overflow:auto}
-#forecastStatus:empty{display:none}
 @media(max-width:480px){.transport{gap:3px}.transport button{padding-inline:5px}#timeline{min-width:32px;padding:0}}
 
 
@@ -83,7 +64,7 @@ canvas{max-height:calc(100dvh - 345px)}
 .act:not(:disabled):active{transform:scale(.94)}
 .act:disabled{opacity:.36}
 .act.danger:not(:disabled){color:var(--danger);border-color:color-mix(in srgb,var(--danger) 45%,var(--border))}
-#aPush:not(:disabled),#aPull:not(:disabled){color:#c4a8ff}
+#aPush:not(:disabled){color:#c4a8ff}
 #aPlay{background:var(--accent);color:#0d2727;border-color:transparent}
 #aPlay svg .i-play{fill:currentColor;stroke:none}
 #aPlay .i-pause,#aPlay.on .i-play{display:none}
@@ -101,7 +82,7 @@ canvas,.actionbar{-webkit-tap-highlight-color:transparent;-webkit-touch-callout:
 
 /* full screen: only the clock, the map and the action bar */
 body.full{overflow:hidden}
-body.full .topbar,body.full .casebook,body.full .side,body.full .toolbar,body.full .transport,body.full .hint{display:none}
+body.full .topbar,body.full .side,body.full .toolbar,body.full .transport,body.full .hint{display:none}
 body.full .layout{display:block;padding:0;margin:0;max-width:none}
 body.full .board{position:fixed;inset:0;z-index:20;display:flex;flex-direction:column;background:var(--bg);
   padding:max(6px,env(safe-area-inset-top)) max(6px,env(safe-area-inset-right)) max(8px,env(safe-area-inset-bottom)) max(6px,env(safe-area-inset-left))}
@@ -112,10 +93,11 @@ body.full canvas{max-width:100%;max-height:100%;width:auto;height:auto;min-heigh
 body.full .actionbar{margin-top:6px}
 body.full .act{min-height:60px}
 
-/* role "hider": mission card replaces the notebook; the Detector's tools are AI-only */
+/* The mission card is private to the human Hider. */
 #missionCard{display:none}
 body[data-role=hider] #missionCard{display:block}
-body[data-role=hider] .casebook .notebook{display:none}
+body[data-role=hider] #missionCard~.brief{display:none}
+
 #missionInfo{margin:10px 0 0;padding-left:20px;font-size:14px;line-height:1.7}
 #missionInfo .done{color:var(--accent)}
 #missionInfo .now{font-weight:750;color:#9ff0cf}
@@ -124,4 +106,37 @@ body[data-role=hider] .casebook .notebook{display:none}
 .logs{display:flex;gap:8px;width:100%}
 .logs button:first-child{flex:1}
 #logStatus{width:100%;font-size:11.5px;line-height:1.5}
-@media(max-width:810px){body[data-role=hider] .casebook{display:none}.toolbar .role select{width:96px}}
+@media(max-width:810px){.toolbar .role select{width:96px}}
+#arena,#minimap{touch-action:none}
+#arena:active{cursor:grabbing}
+#minimap{position:absolute;right:10px;top:10px;width:clamp(56px,8vh,86px);height:auto;max-height:none;border:2px solid #bedddc;border-radius:7px;box-shadow:0 3px 12px #00122080;cursor:crosshair}
+#minimap[hidden]{display:none}
+#minimap:focus-visible{outline:3px solid #ffdf52}
+#banner{max-width:calc(100% - 110px);left:10px;transform:none}
+body:not(.full) #arena{max-height:max(300px,calc(100dvh - 330px))}
+@media(max-width:810px){body:not(.full) #arena{max-height:max(300px,calc(100dvh - 345px))}}
+#minimap.occluded:not(:hover):not(:focus-visible){opacity:.48}
+/* Full-window landscape keeps the controls in reach beside the map. */
+#minimap{width:clamp(64px,10vw,100px);right:6px;top:6px}
+@media (orientation:landscape) and (max-height:600px){
+  body.full .board{display:grid;grid-template-columns:minmax(0,1fr) 152px;grid-template-rows:auto auto minmax(0,1fr);column-gap:8px}
+  body.full .strip,body.full #timeLeft,body.full .canvas-wrap{grid-column:1}
+  body.full .canvas-wrap{grid-row:3;min-width:0}
+  body.full .actionbar{grid-area:1/2/4/3;justify-content:center;margin:0;min-width:0}
+  body.full .actions{display:grid;grid-template-columns:repeat(2,1fr);gap:6px}
+  body.full .act{min-height:clamp(46px,16dvh,68px)}
+  body.full .target{white-space:normal;text-wrap:balance;min-height:3.9em;align-content:center}
+  body.full #minimap{width:68px}
+}
+@media(max-width:480px){
+  #minimap{top:2px;right:3px;width:clamp(48px,14vw,62px)}
+}
+body[data-role=hider] #selInfo{display:block}
+@media (orientation:landscape) and (max-height:600px){
+  body.full[data-role=hider] #aFull{grid-column:1/-1;max-width:none}
+}
+#sharing{font-size:13px;line-height:1.45;padding-block:10px;border-top:1px solid var(--border)}
+#sharing label{display:flex;align-items:center;gap:8px;min-height:44px;cursor:pointer;font-weight:650}
+#contribute{width:19px;height:19px;flex:none;accent-color:var(--accent)}
+#sharingInfo{margin:4px 0;color:var(--text-secondary)}
+#contributionStatus{color:var(--accent)}

@@ -22,17 +22,17 @@ checkpoint for either role.
 
 ## What is implemented
 
-| Spec area | Status |
-|---|---|
-| §3–§9 rules (geometry, collisions, NPC archetypes + startle, mission dwell/extraction, pulses, accusations, payoffs) | done, tested |
-| §10 observations (fine + coarse history, 24 public slot summaries, private Hider obs), `rebuild_public_obs` | done, bit-exact rebuild test |
-| §11 permutation-equivariant entity nets, factorized Detector head with observe-biased init | done |
-| §12 gates G1–G5 | done (`cli gates`) |
-| §13 IPPO, league pool (cadence in ticks, retention rule), T1 warm start (BC) | done; see deviations |
-| §14.4 stealth probe, §14.5 frontier | done (`cli probe`, `cli frontier`) |
-| §14.3 best response, cross-play matrices | **not implemented yet** |
-| §17 replay schema v2 + viewer (HTML/Canvas, blind play, reveal after end) | done (`web/`) |
-| §17.3 human play | not implemented |
+| Spec area                                                                                                               | Status                                 |
+| ----------------------------------------------------------------------------------------------------------------------- | -------------------------------------- |
+| §3–§9 rules (geometry, collisions, NPC archetypes + startle, mission dwell/extraction, pulses, accusations, payoffs) | done, tested                           |
+| §10 observations (fine + coarse history, 24 public slot summaries, private Hider obs), `rebuild_public_obs`          | done, bit-exact rebuild test           |
+| §11 permutation-equivariant entity nets, factorized Detector head with observe-biased init                             | done                                   |
+| §12 gates G1–G5                                                                                                       | done (`cli gates`)                   |
+| §13 IPPO, league pool (cadence in ticks, retention rule), T1 warm start (BC)                                           | done; see deviations                   |
+| §14.4 stealth probe, §14.5 frontier                                                                                   | done (`cli probe`, `cli frontier`) |
+| §14.3 best response, cross-play matrices                                                                               | **not implemented yet**          |
+| §17 replay schema v2 + viewer (HTML/Canvas, blind play, reveal after end)                                              | done (`web/`)                        |
+| §17.3 human play                                                                                                       | not implemented                        |
 
 ## Deviations / implementation choices (documented per spec §0 "SHOULD")
 
@@ -45,5 +45,5 @@ checkpoint for either role.
 - Per-dot RNG streams are indexed by slot (30 streams); the Hider's slot stream is unused (role-neutral).
 - `static_map` is in the observation as specified; the network encodes it once per batch since it is constant.
 - Probe training episodes use seeds 30000+, BC data seeds 40000+, training episodes `seed*1e6 + k`, so none overlap
-  validation (10000–10999) or final test (20000–21999).
+  validation (10000–10999) or final test (20000–21999mp).
 - `v01_rules.yaml` ablation is not provided.
