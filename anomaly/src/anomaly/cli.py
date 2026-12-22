@@ -83,6 +83,10 @@ def cmd_evaluate(a):
           f"OUT_OF_GUESSES {fmt_ci(s['P_out_of_guesses'])} | "
           f"hider payoff {fmt_ci(s['payoff_hider'])} | acc/ep {s['accusations_per_ep']:.2f} "
           f"pulses/ep {s['pulses_per_ep']:.2f}")
+    if s["first_accusation_tick_mean"] is not None:
+        print(f"  first accusation: tick {s['first_accusation_tick_mean']:.1f} | correct "
+              f"{fmt_ci(s['P_first_accusation_correct'])} | before any credit "
+              f"{s['P_first_accusation_before_any_credit']:.3f}")
     if a.run:
         rd = _run_dir(a.run, "eval")
         path = os.path.join(rd, "eval.json")
@@ -130,6 +134,68 @@ def cmd_warmstart(a):
             out[det] = s
             log(f"BC hider vs {det}: EXTRACTED {fmt_ci(s['P_extracted'])} DETECTED {fmt_ci(s['P_detected'])}")
         _dump(out, os.path.join(rd, "eval.json"))
+    _write_runs_index()
+
+
+SUSPICION_POOL = {  # training Hiders of the suspicion model (same mix as configs/mobile_plaza_pool.yaml)
+    "runs/mobile_2500k/checkpoints/iter_00114.pt": 0.32, "runs/mobile_2500k/checkpoints/iter_00196.pt": 0.08,
+    "runs/mobile_2500k/checkpoints/final.pt": 0.08, "greedy": 0.08, "mixed": 0.06, "npc_clone": 0.08,
+    "drifter": 0.10, "decoy": 0.10, "late_rush": 0.10}
+SUSPICION_EVAL = sorted(SUSPICION_POOL) + ["shadow", "bv0.5", "visitor_clone"]  # last 3 held out of training
+
+
+def cmd_suspicion(a):
+    """Supervised suspicion model: collect labelled public observations, train, write the identifiability curve."""
+    import torch
+    import yaml
+    from .training.suspicion import collect, curve, train
+    if a.ticks > 50_000 and not a.i_chose_this_budget:
+        sys.exit("Budgets above the smoke budget (50k ticks) must be chosen by the operator: --i-chose-this-budget")
+    cfg = load_config(a.config)
+    rd = _run_dir(a.run, "suspicion")
+    log = _logger(rd)
+    torch.set_num_threads(a.threads)
+    pool = dict(SUSPICION_POOL)
+    for extra in a.extra_hider or []:  # SPEC=WEIGHT, e.g. macro:runs/X/final.pt=0.3
+        spec, _, wgt = extra.rpartition("=")
+        pool[spec] = float(wgt)
+    data, info = collect(cfg, pool, a.ticks, a.seed, log, stride=a.stride, workers=a.workers or 1)
+    net, hist = train(cfg, data, a.seed, log=log, init=a.init)
+    path = os.path.join(rd, "suspicion.pt")
+    torch.save({"model": net.state_dict(), "config_yaml": yaml.safe_dump(cfg), "data": info, "history": hist,
+                "pool": pool, "seed": a.seed}, path)
+    log(f"suspicion model -> {path}")
+    if a.curve_episodes:
+        ev = SUSPICION_EVAL + [h for h in (a.curve_extra or []) if h not in SUSPICION_EVAL]
+        c = curve(cfg, net, ev, a.curve_seed, a.curve_episodes, log)
+        _dump({"config_hash": config_hash(cfg), "seed0": a.curve_seed, "episodes_per_hider": a.curve_episodes,
+               "held_out": SUSPICION_EVAL[-3:] + ["adaptive"], "curve": c}, os.path.join(rd, "curve.json"))
+    _dump({"data": info, "history": hist}, os.path.join(rd, "train.json"))
+    _write_runs_index()
+
+
+def cmd_macro_train(a):
+    """PPO for the Detector stopper or the macro-action Hider against a fixed opponent pool."""
+    import torch
+    from .agents.suspicion import load_suspicion_net
+    from .env.geometry import Geometry
+    from .training.macro_ppo import MacroPPO
+    if a.steps > 50_000 and not a.i_chose_this_budget:
+        sys.exit("Budgets above the smoke budget (50k ticks) must be chosen by the operator: --i-chose-this-budget")
+    cfg = load_config(a.config)
+    rd = _run_dir(a.run, "macro")
+    log = _logger(rd)
+    torch.set_num_threads(a.threads)
+    opp = {}
+    for item in a.opponents:
+        spec, _, wgt = item.rpartition("=")
+        opp[spec] = float(wgt)
+    if a.default_pool:
+        opp = {**SUSPICION_POOL, **opp}
+    susp = load_suspicion_net(a.susp, cfg, Geometry(cfg))
+    tr = MacroPPO(cfg, a.role, susp, opp, a.seed, rd, n_envs=a.n_envs, init=a.init, ent=a.ent, log=log,
+                  go_bias=a.go_bias)
+    tr.train(a.steps, ckpt_every=a.ckpt_every)
     _write_runs_index()
 
 
@@ -327,6 +393,35 @@ def main(argv=None):
                     help="keep this role fixed at --init's weights; only the other role learns (best response). "
                          "Loads weights only (fresh tick counter, optimizer and pools).")
     sp.set_defaults(fn=cmd_train)
+
+    sp = sub.add_parser("suspicion", help="supervised suspicion model (who is the Hider?) + identifiability curve")
+    common(sp, seed=13)
+    sp.add_argument("--ticks", type=int, default=50000, help="labelled env ticks to collect (smoke budget: 50k)")
+    sp.add_argument("--threads", type=int, default=4)
+    sp.add_argument("--curve-episodes", type=int, default=90, help="validation episodes per Hider for the curve")
+    sp.add_argument("--curve-seed", type=int, default=10000)
+    sp.add_argument("--stride", type=int, default=1, help="keep every k-th tick of each episode (memory)")
+    sp.add_argument("--init", default=None, help="suspicion.pt to fine-tune from")
+    sp.add_argument("--extra-hider", action="append", help="extra training Hider SPEC=WEIGHT (repeatable)")
+    sp.add_argument("--curve-extra", action="append", help="extra Hider spec for the curve (repeatable)")
+    sp.add_argument("--i-chose-this-budget", action="store_true")
+    sp.set_defaults(fn=cmd_suspicion)
+
+    sp = sub.add_parser("macro-train", help="PPO stopper (role detector) or macro-action Hider (role hider)")
+    common(sp, seed=21)
+    sp.add_argument("--role", choices=["detector", "hider"], required=True)
+    sp.add_argument("--susp", required=True, help="suspicion.pt (fixed during the run)")
+    sp.add_argument("--opponents", nargs="*", default=[], help="SPEC=WEIGHT opponents of the other role")
+    sp.add_argument("--default-pool", action="store_true", help="add the suspicion training Hider pool (role detector)")
+    sp.add_argument("--steps", type=int, default=50000)
+    sp.add_argument("--n-envs", type=int, default=36)
+    sp.add_argument("--ent", type=float, default=0.01)
+    sp.add_argument("--init", default=None)
+    sp.add_argument("--ckpt-every", type=int, default=250000)
+    sp.add_argument("--go-bias", type=float, default=None, help="role hider: initial p(GO) (exploration)")
+    sp.add_argument("--threads", type=int, default=2)
+    sp.add_argument("--i-chose-this-budget", action="store_true")
+    sp.set_defaults(fn=cmd_macro_train)
 
     sp = sub.add_parser("smoke"); common(sp, seed=11)
     sp.set_defaults(config="configs/smoke.yaml")

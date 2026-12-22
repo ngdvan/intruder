@@ -22,6 +22,7 @@ from .checkpoints import load_checkpoint, restore_rng, save_checkpoint
 
 CC, HPOOL, DPOOL = "cc", "h_vs_Dpool", "Hpool_vs_d"  # matchup ids
 SCRIPT = "Hscript:"  # + baseline name: a scripted Hider (agents/baselines.py) plays; only the Detector learns
+FROZEN = "Hfrozen:"  # + index into train.frozen_hiders: a learned Hider loaded from another checkpoint plays (no update)
 
 
 class Trainer:
@@ -62,6 +63,18 @@ class Trainer:
         self.script_p = np.array([float(sh[k]) for k in self.script_names])
         assert self.script_p.sum() <= 1.0 + 1e-9, sh
         self.scripts = [{k: make_baseline(k, "hider", c, self.geom) for k in self.script_names} for c in self.env_cfgs]
+        # train.frozen_hiders: {checkpoint path: episode fraction}: extra learned Hiders (e.g. other iterations of a
+        # run) that play some episodes with fixed weights. Sorted by path so the matchup draw is order-independent.
+        fh = self.ct.get("frozen_hiders") or {}
+        self.frozen_paths = sorted(fh)
+        self.frozen_p = np.array([float(fh[k]) for k in self.frozen_paths])
+        assert self.script_p.sum() + self.frozen_p.sum() <= 1.0 + 1e-9, (sh, fh)
+        self.frozen_nets = []
+        for fp in self.frozen_paths:
+            net = make_net("hider", self.geom, nav=self.nav, cfg=cfg)
+            net.load_state_dict(upgrade_state_dict(load_checkpoint(fp)["models"]["hider"]))
+            net.eval()
+            self.frozen_nets.append(net)
         if init:
             self._load_init(init)
         os.makedirs(os.path.join(run_dir, "checkpoints"), exist_ok=True)
@@ -79,8 +92,8 @@ class Trainer:
                 net.load_state_dict(sd)
         if "optims" in ck and "iteration" in ck and ck.get("resume", True) and "pools" in ck and \
                 (not self.freeze or ck.get("freeze") == sorted(self.freeze)) and \
-                (__import__("yaml").safe_load(ck["config_yaml"])["train"].get("scripted_hiders") or {}) == \
-                (self.ct.get("scripted_hiders") or {}):  # resume only a run with the same frozen roles and scripted opponents
+                all((__import__("yaml").safe_load(ck["config_yaml"])["train"].get(k) or {}) == (self.ct.get(k) or {})
+                    for k in ("scripted_hiders", "frozen_hiders")):  # resume only with the same frozen roles and opponents
             if reshaped:
                 self.log("input width changed (net surgery): optimizer state reset, everything else resumed")
             else:
@@ -98,11 +111,12 @@ class Trainer:
 
     # ------------------------------------------------------------------ episodes
     def _sample_matchup(self):
-        if self.script_names:
+        if self.script_names or self.frozen_paths:
             u = self.rng.random()
-            c = np.cumsum(self.script_p)
+            names = [SCRIPT + k for k in self.script_names] + [FROZEN + str(j) for j in range(len(self.frozen_paths))]
+            c = np.cumsum(np.concatenate([self.script_p, self.frozen_p]))
             if u < c[-1]:
-                return SCRIPT + self.script_names[int(np.searchsorted(c, u, side="right"))], -1
+                return names[int(np.searchsorted(c, u, side="right"))], -1
         if self.mode == "pure":
             return CC, -1
         u = self.rng.random()
@@ -163,6 +177,11 @@ class Trainer:
                         d2, _ = pool.entries[k]["net"](sub, m_t[sel])
                         a[sel] = d2.sample(self.gen).numpy()
                     if role == "hider":
+                        for k in range(len(self.frozen_nets)):
+                            sel = [j for j, i in enumerate(gidx) if self.matchup[i] == FROZEN + str(k)]
+                            if sel:
+                                d2, _ = self.frozen_nets[k]({kk: vv[sel] for kk, vv in o_t.items()}, m_t[sel])
+                                a[sel] = d2.sample(self.gen).numpy()
                         for j, i in enumerate(gidx):
                             if self.matchup[i].startswith(SCRIPT):
                                 ob = self.cur_obs[i]["hider"]
@@ -170,8 +189,8 @@ class Trainer:
                     b = buf[role][g]
                     b["obs"].append(o_np); b["mask"].append(m_np)
                     b["action"][t] = a; b["logp"][t] = lp.numpy(); b["value"][t] = v.numpy()
-                    b["learn"][t] = [self.matchup[i] != opp_tag and not (role == "hider" and self.matchup[i].startswith(SCRIPT))
-                                     for i in gidx]
+                    b["learn"][t] = [self.matchup[i] != opp_tag and not (
+                        role == "hider" and self.matchup[i].startswith((SCRIPT, FROZEN))) for i in gidx]
                     a_all[gidx] = a
                 acts[role] = a_all
             for i, env in enumerate(self.envs):
@@ -243,7 +262,8 @@ class Trainer:
                     st = ppo_update(net, opt, batch, self.ct, role, self.lr_at(lr0, total_ticks), self.rng)
                     rec[role] = st
                 rec["episodes"] = len(outcomes)
-                for mu in (CC, HPOOL, DPOOL, *[SCRIPT + k for k in self.script_names]):
+                for mu in (CC, HPOOL, DPOOL, *[SCRIPT + k for k in self.script_names],
+                           *[FROZEN + str(j) for j in range(len(self.frozen_paths))]):
                     oc = [o for o in outcomes if o[0] == mu]
                     if oc:
                         rec[f"outcomes_{mu}"] = {
@@ -279,6 +299,8 @@ class Trainer:
                 oc = rec.get(f"outcomes_{CC}", {})
                 so = [o for o in outcomes if o[0].startswith(SCRIPT)]
                 scr = f" script det {sum(o[1] == 'DETECTED' for o in so) / len(so):.2f}" if so else ""
+                fo = [o for o in outcomes if o[0].startswith(FROZEN)]
+                scr += f" frozenH det {sum(o[1] == 'DETECTED' for o in fo) / len(fo):.2f}" if fo else ""
                 self.log(f"it {self.iteration:4d} ticks {self.ticks:8d} | cc ext {oc.get('extracted', float('nan')):.2f} "
                          f"det {oc.get('detected', float('nan')):.2f} prog {oc.get('mean_progress', float('nan')):.2f}{scr} | "
                          f"H pl {rec['hider'].get('policy_loss', 0):+.3f} ent {rec['hider'].get('entropy', 0):.2f} "

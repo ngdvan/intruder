@@ -1,0 +1,13 @@
+# Robust AI Detector for the web game's "play as Hider" role (plaza rule: last miss ends the case), v2.
+# mobile_plaza_dbr_1m overfit to one learned Hider (0.90 detected vs it, 0.26 vs greedy) and mobile_plaza_robust_1m
+# (3 scripted Hiders) was stopped at 166k ticks without a checkpoint (log.md 2026-12-22). This config trains the
+# Detector against a pool of 10 Hiders: the frozen web Hider (rest of the episodes, train.mode pure + --freeze hider),
+# two other learned Hiders of mobile_2500k, and 7 scripted Hiders, 4 of them deceptive (agents/baselines.py).
+# Held out of training (evaluation only): shadow, bv0.5, visitor_clone.
+inherit: mobile_plaza.yaml
+train:
+  scripted_hiders: {greedy: 0.08, mixed: 0.06, npc_clone: 0.08, drifter: 0.10, decoy: 0.10, late_rush: 0.10}
+  frozen_hiders:
+    runs/mobile_2500k/checkpoints/iter_00196.pt: 0.08
+    runs/mobile_2500k/checkpoints/final.pt: 0.08
+  eval_every_ticks: 100000   # checkpoint every 100k ticks (the 1M run is selected over these)

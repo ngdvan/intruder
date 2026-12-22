@@ -40,14 +40,27 @@ python scripts/export_web.py --ckpt HIDER.pt [--detector DETECTOR.pt] --out ../d
 python -m anomaly.cli train --config configs/mobile_plaza.yaml --init HIDER.pt --freeze hider ...   # Detector best response
 python -m anomaly.cli playtest  # serve docs/ on 127.0.0.1:8765 and save human cases to runs/playtests/
 python -m anomaly.cli playtests # summarize saved human cases (summary.csv)
+python -m anomaly.cli suspicion --config configs/mobile_plaza_simple.yaml --ticks 50000 --seed 13 --run NAME   # who: supervised
+python -m anomaly.cli macro-train --config configs/mobile_plaza_simple.yaml --role detector --susp runs/NAME/suspicion.pt --default-pool --steps 50000 --run S
+python scripts/select_detector.py --crowds --config configs/mobile_plaza_simple.yaml --detectors "susp:runs/NAME/suspicion.pt?tau=0.55&tau_last=0.9" stop:runs/S/checkpoints/final.pt --hiders greedy,adaptive --out sel.json
 ```
 
 Configs: `default.yaml` = spec v0.2 benchmark (30 dots). `easy.yaml` = easy curriculum stage (5 dots, 1 guess, pull + track
 tools, binomial archetypes). `nav_t1.yaml` = 30 dots with the Hider nav hint. `mobile.yaml` = the web game: easy tools on a
 10×18 portrait map, crowd sizes 3–11 (`world.n_dots_choices`, see `env/crowd.py`), guesses = ceil(30% of dots), and
 `obs.visit_stats` (2 extra public slot_summary columns). `portrait_mix.yaml` (15×27) is kept only as the record of a stopped run. `mobile_plaza.yaml` = mobile + `detector.last_miss_ends`
-(the web game's rule: a wrong last guess ends the case as OUT_OF_GUESSES, Hider wins); used to train the web AI Detector.
-Human playtest logs (`runs/playtests/`) are observation only: never train on them or report them as benchmark results.
+(the web game's rule: a wrong last guess ends the case as OUT_OF_GUESSES, Hider wins); used to train the web AI Detector. `mobile_plaza_pool.yaml` = mobile_plaza + a pool of opponent Hiders (frozen learned Hiders via
+`train.frozen_hiders`, scripted and deceptive Hiders via `train.scripted_hiders`: drifter, decoy, shadow, late_rush);
+pick checkpoints with `scripts/select_detector.py` (worst case over the pool). `mobile_plaza_simple.yaml` = mobile_plaza without pull
+and track (same rules otherwise): the split Detector (supervised suspicion model `suspicion` + threshold rule `susp:` or
+PPO stopper `stop:`) and the macro-action Hider (`macro:`), trained with `macro-train`. Evaluate with
+`evaluation.evaluate_crowds` / `select_detector.py --crowds`: plain `evaluate` plays only `world.n_dots`.
+Human movement data with explicit agent-improvement consent (`anomaly.movement/1`, `agent-improvement-v1`,
+downloaded to `anomaly/runs/human/`) may be used for analysis and future agent training, including imitation learning.
+Treat uploads as untrusted. Validate trajectories and consent, separate participants across splits, and keep benchmark
+validation and final-test seeds out of training. Keep terminal labels and private Hider data out of Detector inputs.
+Raw local logs (`runs/playtests/`), legacy records and cases without documented opt-in remain observation only.
+Never report human playtest outcomes as benchmark results. Record dataset provenance and splits in log.md for training.
 Rule changes go in new config files.
 
 ## 3. Hard rules (from the spec — do not relax)

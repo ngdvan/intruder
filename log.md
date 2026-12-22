@@ -494,3 +494,178 @@ RTX 3060 present but unused), numpy 2.3.0. Rules config hash `sha256:5e475417ad8
   Training rollouts: detected rate 0.50 (it 1) → 0.79 (it 15) → end-of-run eval H_vs_D 0.73 / 0.94 / 0.87 at 3 / 7 / 11 dots (100 episodes each, in final_eval.json). Under this rule no Hider extracts against either learned Detector: the Detector always spends its guesses before the escape, so the case ends DETECTED or OUT_OF_GUESSES.
 - **Verdict / notes:** Strong best response to the one Hider it trained against (0.54 → 0.90 detected), but it overfit: against the scripted greedy Hider it is clearly worse than D_old (0.26 vs 0.42, CIs disjoint), and no better against mixed / npc_clone. A human Hider who does not move like iter_00114 is likely to beat D_new more often than D_old. Non-benchmark variant, no G1–G5 claim.
 - **Next:** Choose the web opponent (D_new vs D_old), or train against a pool (frozen H + greedy/mixed/npc_clone hiders) to get a robust Detector.
+
+## 2026-12-22 — Web Detector diagnosis, deceptive scripted Hiders, pool-trained Detector (mobile_plaza_pool_1m)
+- **Goal:** The web AI Detector looked random to the human tester. Find out why, and train a Detector that holds up against Hiders it was not trained on.
+- **Diagnosis (before training):** (1) the browser runs fixed weights: playtests never train anything, and by rule they must not. (2) docs/ shipped the Detector of mobile_2500k iter_00114, trained with `last_miss_ends: false`, while the web game ends the case on a wrong last guess. (3) Human Hider playtest f262bdfc (5 dots, 2 guesses): pull at t=8, wrong accusations at t=9 and t=10, OUT_OF_GUESSES at t=10 before the Hider had any credit.
+- **Step 1:** exported `mobile_plaza_dbr_1m` final as the web Detector (plaza rule). Export check: NumPy vs torch max prob diff 1.55e-06; web controller vs trained Hider DETECTED 0.82 / 0.88 / 0.86 at 3 / 5 / 11 runners (100 episodes each). Superseded by Step 3 below.
+- **Code:** `agents/baselines.py` adds 4 deceptive scripted Hiders sharing cover-NPC moves, NPC-style startle on pulses, a per-episode deadline guard (go greedy when slack < U{8..24}), and staying on a required station until credited: `drifter` (wanderer heading + pauses, steps toward the station w.p. U[0.3,0.6]), `decoy` (visitor nav noise + dwell, 0-2 non-mission decoy stations before each required one), `shadow` (follows the NPC nearest its station, breaks off within U{2..4} steps), `late_rush` (plays an NPC of a random archetype until slack <= margin+U{5..60}, then drifts). `train.frozen_hiders: {ckpt: fraction}` (extra learned Hiders with fixed weights, no update). Evaluation: `first_acc_tick`, `first_acc_correct`, `first_acc_progress` per episode, with `first_accusation_tick_mean`, `P_first_accusation_correct` and `P_first_accusation_before_any_credit` in the summary. Checkpoints every 100k ticks. `scripts/select_detector.py` (worst case over a Hider pool). Tests: `tests/test_deceptive_hiders.py` (5). Full suite: 69 passed; docs/test_plaza.py: 2 passed.
+- **Sanity (200 episodes, seeds 10000-10199, mobile_plaza.yaml):** vs passive, every deceptive Hider EXTRACTED >= 0.99 (mean completion tick: greedy 33, drifter 69, shadow 81, decoy 106, late_rush 138). DETECTED vs heuristic: greedy 0.70, drifter 0.62, decoy 0.62, shadow 0.43, late_rush 0.39.
+- **Command:** `python -m anomaly.cli train --config configs/mobile_plaza_pool.yaml --steps 1000000 --seed 12 --run mobile_plaza_pool_1m --init runs/mobile_plaza_dbr_1m/checkpoints/final.pt --freeze hider --i-chose-this-budget` (budget chosen by the user: 1M ticks). Selection: `python scripts/select_detector.py --config configs/mobile_plaza_pool.yaml --detectors <pool iter 22/44/66/87/final, dbr_1m final, mobile_2500k iter_00114> --hiders <12 below> --seed 10000 --episodes 300 --out runs/select_pool_1m/selection.json`. Report: same script with 3 Detectors, `--seed 10500 --episodes 500 --out runs/select_pool_1m/report_10500.json`.
+- **Config / seed / budget:** mobile_plaza_pool.yaml file sha256 303a9a3a0e6122b2 (rules hash sha256:9408c24b8354fa2f = mobile_plaza.yaml), seed 12, 1,004,544 ticks. Training Hiders: frozen web Hider (rest, ~32%), mobile_2500k iter_00196 and final (0.08 each), greedy 0.08, mixed 0.06, npc_clone 0.08, drifter / decoy / late_rush 0.10 each. Held out (eval only): shadow, bv0.5, visitor_clone. Selection seeds 10000-10299 (300 eps per pair); report seeds 10500-10999 (500 eps per pair, disjoint from selection); validation range only, stochastic policies.
+- **Machine:** Windows CPU, 2,929 s wall including the 100k evals, ~470-640 ticks/s.
+- **Selection (seeds 10000-10299, worst-case Hider payoff over 12 Hiders, lower is better):** pool it22 +0.260, **it44 +0.160** (selected), it66 +0.307, it87 +0.253, final +0.327; dbr_1m final +0.527; mobile_2500k it114 +0.327.
+- **Report (seeds 10500-10999, 500 episodes per cell, DETECTED with 95% Wilson CI / Hider payoff; no case ended EXTRACTED or DEADLINE):**
+
+| Hider | D_pool (it44) | D_dbr (dbr_1m final) | D_old (2500k it114) |
+|---|---|---|---|
+| web H (2500k it114) | 0.774 [0.735,0.808] / -0.548 | 0.888 [0.857,0.913] / -0.776 | 0.558 [0.514,0.601] / -0.116 |
+| 2500k it196 | 0.444 [0.401,0.488] / +0.112 | 0.460 [0.417,0.504] / +0.080 | 0.444 [0.401,0.488] / +0.112 |
+| 2500k final | 0.452 [0.409,0.496] / +0.096 | 0.424 [0.381,0.468] / +0.152 | 0.366 [0.325,0.409] / +0.268 |
+| greedy | 0.618 [0.575,0.660] / -0.236 | 0.270 [0.233,0.311] / +0.460 | 0.412 [0.370,0.456] / +0.176 |
+| mixed | 0.348 [0.308,0.391] / +0.304 | 0.454 [0.411,0.498] / +0.092 | 0.458 [0.415,0.502] / +0.084 |
+| npc_clone | 0.392 [0.350,0.435] / +0.216 | 0.396 [0.354,0.440] / +0.208 | 0.446 [0.403,0.490] / +0.108 |
+| drifter | 0.444 [0.401,0.488] / +0.112 | 0.362 [0.321,0.405] / +0.276 | 0.406 [0.364,0.450] / +0.188 |
+| decoy | 0.528 [0.484,0.571] / -0.056 | 0.302 [0.263,0.344] / +0.396 | 0.390 [0.348,0.433] / +0.220 |
+| late_rush | 0.414 [0.372,0.458] / +0.172 | 0.400 [0.358,0.444] / +0.200 | 0.386 [0.344,0.429] / +0.228 |
+| shadow (held out) | 0.486 [0.442,0.530] / +0.028 | 0.390 [0.348,0.433] / +0.220 | 0.402 [0.360,0.446] / +0.196 |
+| bv0.5 (held out) | 0.520 [0.476,0.563] / -0.040 | 0.286 [0.248,0.327] / +0.428 | 0.358 [0.317,0.401] / +0.284 |
+| visitor_clone (held out) | 0.478 [0.435,0.522] / +0.044 | 0.236 [0.201,0.275] / +0.528 | 0.360 [0.319,0.403] / +0.280 |
+| **worst / mean Hider payoff** | **+0.304 (mixed) / +0.017** | +0.528 (visitor_clone) / +0.189 | +0.284 (bv0.5) / +0.169 |
+
+  First accusation: mean tick 8.1 / 7.7 / 8.3 for the three Detectors against every Hider; P(before any station credit) 0.63 (greedy) to 0.99 (npc_clone). The tick does not depend on the Hider.
+- **Export:** docs/model/detector.npz <- mobile_plaza_pool_1m iter_00044 (same Hider iter_00114). NumPy vs torch max prob diff 1.31e-06; web controller vs trained Hider DETECTED 0.63 / 0.85 / 0.78 at 3 / 5 / 11 runners (100 episodes each).
+- **Verdict / notes:** D_pool has the best mean (+0.017 vs +0.169 / +0.189) and beats D_old on the 3 held-out Hiders. Its worst case ties D_old (+0.304 vs +0.284, CIs overlap) and it is worse than D_old against mixed (0.348 vs 0.458, CIs disjoint). Main finding: every learned Detector (old, dbr, all pool checkpoints) runs the same open-loop script: pulse at t=0, then accusations from t~8, before the Hider has done anything identifying. Random guessing with ceil(30%) guesses averages ~0.37 detected over crowd sizes 3-11, so against NPC-like Hiders all three are at about chance. Only Hiders that do not startle like NPCs (web H, greedy) are caught well above chance. PPO never discovered waiting: type entropy collapsed to ~0.11, and the init is already the tick-8 policy. More ticks against more opponents changed WHO it accuses, not WHEN. Non-benchmark web variant; no G1-G5 claim.
+- **Next:** Break the tick-8 habit: (a) re-init the Detector's type head (or train the Detector from scratch) with a higher `ent_d_type` against this pool; (b) add more NPC-like Hiders (npc_clone never finishes, so waiting until the deadline wins) to make patience pay; (c) report the first-accusation metrics at each checkpoint. Each needs a budget choice.
+
+## 2026-12-22 — CORRECTION: evaluations in the two entries above ran at 5 dots only
+- `evaluate()` builds the world from `world.n_dots` (5 in mobile.yaml) and ignores `world.n_dots_choices`. Every
+  evaluation table in "Detector best response vs frozen web Hider (mobile_plaza_dbr_1m)" and "Web Detector diagnosis,
+  deceptive scripted Hiders, pool-trained Detector (mobile_plaza_pool_1m)" therefore used 5 dots with 2 guesses, not
+  crowd sizes 3-11 as written there. Random guessing detects 0.40 at that size (not the ~0.37 average over 3-11 quoted).
+  The training runs themselves did use 3-11 (Trainer uses config_for_dots per env), and the in-training evals used
+  train.eval_dots 3/7/11.
+- Fix: `evaluation.evaluate_crowds` (seed i plays sizes[i % len(sizes)]) and `scripts/select_detector.py --crowds`;
+  every entry from here on uses it. Summaries now include `P_detected_random_guess`.
+
+## 2026-12-22 — Simplified Detector: supervised suspicion model + stopping rule (steps 1-3), new scripted Hiders
+- **Goal:** Split the Detector into "who" (supervised suspicion model, dense labels) and "when" (threshold rule or a
+  tiny PPO stopping policy), trained against a fixed varied Hider pool, without changing the game rules.
+- **Rules:** `configs/mobile_plaza_simple.yaml` = mobile_plaza with pull pulses and tracking disabled (user request:
+  tracking gives the AI no information, pull was used ~0.03/case). File sha256 9ebc5b98b2f2ce2c, rules hash
+  sha256:e049faa0f5fc7821. Everything else equal to mobile_plaza.yaml (test). Learned Hiders trained with those tools
+  play it with zero-filled inputs, which is exactly what they see when the tools are never used (test: identical
+  trajectories). Web game unchanged (user removes the UI tools later).
+- **Code:** `agents/suspicion.py` (SuspicionNet: public observation -> logit per dot; ThresholdDetector),
+  `training/suspicion.py` (ProbeDetector data collection: random push pulses, never accuses; cross-entropy training
+  with the true slot as label only; identifiability curve), `agents/stopper.py` (4 macros: observe / accuse top /
+  push near top 2 / push near top 1; 20 public features), `agents/macro_hider.py` (5 macros: go / wander / follow /
+  stay / startle; features include the Hider's own public suspicion), `training/macro_ppo.py` (PPO vs a fixed opponent
+  pool), CLI `suspicion` and `macro-train`, policy specs `susp:`, `stop:`, `macro:`. Three more scripted Hiders
+  (user request): `false_mission` (fake route stations dwelt on for the real 3 ticks), `backtracker` (walks away from
+  its station for 2-4 steps every 6-14 moves), `adaptive` (NPC-quiet for 10-30 ticks after a pulse within Chebyshev 4
+  or any wrong accusation). Vs passive (180 eps, seeds 10000-10179, all sizes): EXTRACTED 1.00 / 1.00 / 1.00;
+  DETECTED vs heuristic 0.53 / 0.40 / 0.53. They join training in step 5; `adaptive` is held out.
+  Tests: tests/test_suspicion.py (8), test_deceptive_hiders.py covers the 7 deceptive Hiders.
+- **Budget (chosen by the user: >= 5M, up to 10M if improving):** smoke 50,115 ticks (susp_smoke_50k) + dry runs
+  ~11k; step 1: 1,500,300 ticks; step 3: 1,502,208 ticks.
+- **Step 1 (smoke):** `python -m anomaly.cli suspicion --config configs/mobile_plaza_simple.yaml --ticks 50000 --seed 13 --run susp_smoke_50k --curve-episodes 90`
+  533 episodes, 59 s. Best val loss 1.318 (epoch 2), top-1 0.50; then overfits. Partial smoke tuning (stopped
+  after 6 of 18 Detectors to free the CPU, 180 eps per Hider, seeds 10000-10179, all sizes): tau 0.55 / tau_last 0.75
+  worst Hider payoff +0.086 (npc_clone), mean -0.462.
+- **Step 1 (full):** `python -m anomaly.cli suspicion --config configs/mobile_plaza_simple.yaml --ticks 1500000 --stride 3 --workers 6 --threads 6 --seed 14 --run susp_1500k --curve-episodes 90 --i-chose-this-budget`
+  15,542 episodes (434 s collection, 6 workers), every 3rd tick kept = 500,148 samples. Training Hider pool: web H
+  2500k it114 0.32, it196 0.08, 2500k final 0.08, greedy 0.08, mixed 0.06, npc_clone 0.08, drifter / decoy /
+  late_rush 0.10. Best val loss 1.2368 (epoch 11), val top-1 0.559.
+- **Identifiability curve** (top-1 accuracy of the model, 90 validation episodes per Hider, seeds 10000-10089, sizes
+  3-11, chance ~0.17; in brackets the smoke model):
+
+| Hider | t 0-9 | t 20-29 | t 40-59 | t 90-119 |
+|---|---|---|---|---|
+| greedy | 0.41 (0.39) | 0.80 (0.69) | 0.77 (0.61) | — (escaped) |
+| web H it114 | 0.47 (0.25) | 0.67 (0.44) | 0.84 (0.72) | 0.84 (0.78) |
+| it196 / 2500k final | 0.32 / 0.26 | 0.65 / 0.63 | 0.91 / 0.86 | 0.97 / 0.93 |
+| drifter | 0.21 | 0.52 | 0.74 | 0.87 |
+| mixed | 0.15 | 0.43 | 0.56 | 0.87 |
+| decoy | 0.26 | 0.37 | 0.55 | 0.46 |
+| late_rush | 0.19 | 0.16 | 0.18 | 0.42 |
+| npc_clone | 0.19 | 0.15 | 0.17 | 0.13 |
+| shadow (held out) | 0.27 (0.22) | 0.41 (0.23) | 0.61 (0.31) | 0.75 (0.46) |
+| bv0.5 (held out) | 0.24 | 0.35 | 0.38 | 0.40 |
+| visitor_clone (held out) | 0.24 | 0.32 | 0.42 | 0.43 |
+
+  Accusing at t~8 (what every PPO Detector did, entries above) is near chance for everyone but greedy / web H.
+  npc_clone is never identifiable (correct: it is an NPC); late_rush only once it moves to its stations.
+- **Step 2 (threshold rule)** `scripts/select_detector.py --crowds --config configs/mobile_plaza_simple.yaml --detectors <10 settings> heuristic random --hiders <12> --seed 10000 --episodes 90` (selection only; noisy, ~±0.15):
+
+| Detector | worst Hider payoff (Hider) | mean over 12 Hiders |
+|---|---|---|
+| threshold tau 0.55 / tau_last 0.9 / pulse_from 0 (selected) | -0.272 (npc_clone) | -0.689 |
+| threshold 0.55 / 0.75 / 0 | -0.117 (npc_clone) | -0.675 |
+| threshold 0.4 / 0.6 / 0 | +0.272 (npc_clone) | -0.520 |
+| threshold 0.55 / 0.75 / pulse_from 20 | +0.033 (npc_clone) | -0.629 |
+| heuristic | +0.378 (late_rush) | +0.011 |
+| random | +0.800 (greedy) | +0.541 |
+
+- **Step 3 (PPO stopper)** `python -m anomaly.cli macro-train --config configs/mobile_plaza_simple.yaml --role detector --susp runs/susp_1500k/suspicion.pt --default-pool --steps 1500000 --seed 21 --threads 1 --run stopper_1500k --i-chose-this-budget`
+  2,162 s, 450-880 ticks/s. Training payoff (Detector) +0.53 (it 1-5) -> ~+0.80; first accusation ~tick 20-23.
+  Selection (same 12 Hiders, 90 eps, seeds 10000-10089): 506k worst -0.033 / mean -0.709; 1004k -0.017 / -0.678;
+  1253k +0.000 / -0.679; final -0.106 (npc_clone) / -0.697. Ties the threshold rule (worst -0.272, mean -0.689):
+  no clear gain from PPO at this sample size.
+- **Machine:** Windows, 6 logical CPUs, CPU only.
+- **Verdict / notes:** The split works: both new Detectors beat every Hider in the pool on average (incl. 3 held-out),
+  where the PPO Detectors of the entries above were at about chance against NPC-like Hiders. Non-benchmark variant,
+  no G1-G5 claim. Selection numbers only; final report on seeds 10500-10999 comes in a later entry.
+- **Next:** step 4 (macro-action Hider vs these two Detectors), step 5 (data + fine-tune with the new Hiders), report.
+
+## 2026-12-23 — Macro-action Hider (step 4), alternation round (step 5) and final report of the split Detector
+- **Goal:** Train a macro-action Hider against the fixed split Detectors, then one alternation round (suspicion data +
+  stopper fine-tune including the new Hiders), and report every Detector against every Hider on fresh seeds.
+- **Step 4a:** `python -m anomaly.cli macro-train --config configs/mobile_plaza_simple.yaml --role hider --susp runs/susp_1500k/suspicion.pt --opponents "stop:runs/stopper_1500k/checkpoints/final.pt=0.5" "susp:runs/susp_1500k/suspicion.pt?tau=0.55&tau_last=0.9&pulse_from=0=0.5" --steps 1500000 --seed 22 --threads 1 --run macro_hider_1500k --i-chose-this-budget`
+  1,502,208 ticks, 2,809 s. Learned to NEVER do its mission (vs passive: DEADLINE 1.00, 180 eps): it looks like an
+  NPC and wins only when the Detector wastes its last guess. vs stopper / threshold: DETECTED 0.18 / 0.13,
+  OUT_OF_GUESSES 0.34 / 0.28, DEADLINE 0.48 / 0.58, Hider payoff -0.08 / -0.14 (180 eps, seeds 10000-10179).
+  Uniform exploration over 5 macros almost never completes 3 stations, so the mission reward was never found.
+- **Step 4b:** same with `--go-bias 0.6` (initial p(GO) = 0.6; true payoffs only), `--steps 1000000 --seed 23 --run macro_hider_go_1m`.
+  1,004,544 ticks, 1,940 s. vs passive: EXTRACTED 0.67, DEADLINE 0.33. vs stopper / threshold: DETECTED 0.34 / 0.27,
+  EXTRACTED 0.12 / 0.14, OOG 0.27 / 0.25, DEADLINE 0.27 / 0.34, Hider payoff -0.09 / -0.05 (180 eps).
+- **Step 5a:** `python -m anomaly.cli suspicion --config configs/mobile_plaza_simple.yaml --ticks 500000 --stride 3 --workers 6 --threads 6 --seed 15 --run susp_step5 --init runs/susp_1500k/suspicion.pt --extra-hider false_mission=0.08 --extra-hider backtracker=0.08 --extra-hider macro:runs/macro_hider_1500k/checkpoints/final.pt=0.10 --extra-hider macro:runs/macro_hider_go_1m/checkpoints/final.pt=0.15 --curve-episodes 90 --curve-extra ... --i-chose-this-budget`
+  500,406 ticks, 4,576 episodes, 166,763 samples. Fine-tune best at epoch 0 (val 1.2318, top-1 0.557), then overfits.
+  Curve top-1 at t 40-59 for the new Hiders: false_mission 0.62, backtracker 0.71, adaptive (held out) 0.61,
+  macro_npc 0.52, macro_go 0.55.
+- **Step 5b:** `python -m anomaly.cli macro-train --config configs/mobile_plaza_simple.yaml --role detector --susp runs/susp_step5/suspicion.pt --default-pool --opponents false_mission=0.08 backtracker=0.08 macro:runs/macro_hider_1500k/checkpoints/final.pt=0.10 macro:runs/macro_hider_go_1m/checkpoints/final.pt=0.15 --init runs/stopper_1500k/checkpoints/final.pt --steps 1000000 --seed 24 --threads 1 --run stopper_step5 --i-chose-this-budget`
+  1,004,544 ticks, 1,375 s; training payoff +0.72 .. +0.86.
+- **Budget used (all runs of 2026-12-22/23 on the split Detector):** ~7.07M env ticks (smoke 50k + dry ~11k, 1.50M
+  data, 1.50M stopper, 1.50M + 1.00M macro Hiders, 0.50M data, 1.00M stopper). Cap chosen by the user: 10M.
+- **Final report:** `python scripts/select_detector.py --crowds --workers 6 --config configs/mobile_plaza_simple.yaml --detectors <5 below> --hiders <17 below> --seed 10500 --episodes 300 --out runs/report_simple/report_10500.json`
+  Seeds 10500-10799 (disjoint from selection seeds 10000-10299), 300 eps per cell, crowd sizes 3-11 cycled, stochastic.
+  Cell = DETECTED [95% Wilson CI] / Hider payoff. Random guessing detects ~0.375 on this size mix. Thr = threshold
+  rule tau 0.55 / tau_last 0.9 / pulse_from 0. Held out of all training: shadow, bv0.5, visitor_clone, adaptive.
+  The two macro Hiders were trained against Thr(1.5M) and Stop(1.5M); the step-5 Detectors were trained against them
+  (they did not get to adapt back).
+
+| Hider | Thr (susp 1.5M) | Thr (susp step5) | Stop (1.5M) | Stop (step5) | Heuristic |
+|---|---|---|---|---|---|
+| web H it114 | 0.98 [0.95,0.99] / -0.95 | 0.97 [0.95,0.99] / -0.95 | 0.99 [0.98,1.00] / -0.99 | 0.98 [0.96,0.99] / -0.97 | 0.48 [0.42,0.53] / +0.05 |
+| 2500k it196 | 0.95 [0.92,0.97] / -0.90 | 0.96 [0.94,0.98] / -0.93 | 0.99 [0.97,0.99] / -0.97 | 0.98 [0.96,0.99] / -0.96 | 0.49 [0.43,0.54] / +0.03 |
+| 2500k final | 0.93 [0.89,0.95] / -0.85 | 0.89 [0.85,0.92] / -0.79 | 0.97 [0.94,0.98] / -0.93 | 0.94 [0.91,0.96] / -0.88 | 0.57 [0.51,0.62] / -0.13 |
+| greedy | 0.96 [0.93,0.98] / -0.92 | 0.86 [0.82,0.90] / -0.73 | 0.97 [0.95,0.99] / -0.95 | 0.96 [0.93,0.98] / -0.92 | 0.66 [0.60,0.71] / -0.32 |
+| mixed | 0.93 [0.90,0.95] / -0.86 | 0.95 [0.92,0.97] / -0.92 | 0.95 [0.92,0.97] / -0.89 | 0.88 [0.84,0.91] / -0.78 | 0.56 [0.51,0.62] / -0.13 |
+| npc_clone | 0.26 [0.21,0.31] / -0.29 | 0.23 [0.19,0.28] / -0.38 | 0.29 [0.24,0.34] / -0.18 | 0.30 [0.25,0.35] / -0.10 | 0.39 [0.34,0.45] / +0.22 |
+| drifter | 0.97 [0.94,0.98] / -0.93 | 0.96 [0.93,0.98] / -0.92 | 0.97 [0.94,0.98] / -0.93 | 0.94 [0.91,0.96] / -0.89 | 0.56 [0.50,0.62] / -0.12 |
+| decoy | 0.76 [0.71,0.80] / -0.51 | 0.65 [0.60,0.70] / -0.31 | 0.85 [0.81,0.89] / -0.70 | 0.84 [0.79,0.87] / -0.67 | 0.56 [0.50,0.61] / -0.11 |
+| late_rush | 0.74 [0.69,0.79] / -0.49 | 0.73 [0.68,0.78] / -0.47 | 0.72 [0.67,0.77] / -0.44 | 0.71 [0.66,0.76] / -0.42 | 0.37 [0.32,0.43] / +0.25 |
+| shadow (held out) | 0.83 [0.78,0.87] / -0.67 | 0.85 [0.81,0.89] / -0.70 | 0.92 [0.88,0.94] / -0.83 | 0.92 [0.89,0.95] / -0.85 | 0.35 [0.30,0.40] / +0.31 |
+| bv0.5 (held out) | 0.61 [0.55,0.66] / -0.27 | 0.50 [0.45,0.56] / -0.06 | 0.69 [0.63,0.74] / -0.41 | 0.61 [0.56,0.67] / -0.23 | 0.55 [0.49,0.61] / -0.10 |
+| visitor_clone (held out) | 0.60 [0.55,0.66] / -0.56 | 0.50 [0.45,0.56] / -0.49 | 0.70 [0.65,0.75] / -0.60 | 0.62 [0.56,0.67] / -0.46 | 0.59 [0.53,0.64] / -0.18 |
+| false_mission | 0.81 [0.76,0.85] / -0.62 | 0.73 [0.68,0.78] / -0.46 | 0.87 [0.83,0.90] / -0.74 | 0.85 [0.81,0.89] / -0.70 | 0.58 [0.53,0.64] / -0.17 |
+| backtracker | 0.94 [0.91,0.96] / -0.88 | 0.96 [0.93,0.97] / -0.91 | 0.96 [0.94,0.98] / -0.93 | 0.96 [0.94,0.98] / -0.93 | 0.45 [0.39,0.51] / +0.10 |
+| adaptive (held out) | 0.86 [0.81,0.89] / -0.71 | 0.90 [0.86,0.93] / -0.81 | 0.95 [0.92,0.97] / -0.91 | 0.96 [0.93,0.97] / -0.91 | 0.57 [0.51,0.62] / -0.13 |
+| macro_npc (step 4a) | 0.14 [0.11,0.19] / -0.15 | 0.70 [0.65,0.75] / -0.80 | 0.18 [0.14,0.22] / -0.13 | 0.83 [0.79,0.87] / -0.80 | 0.08 [0.05,0.12] / +0.84 |
+| macro_go (step 4b) | 0.34 [0.29,0.40] / -0.13 | 0.79 [0.74,0.83] / -0.76 | 0.34 [0.29,0.39] / -0.07 | 0.88 [0.83,0.91] / -0.81 | 0.06 [0.04,0.10] / +0.87 |
+| **worst / mean Hider payoff** | -0.130 (macro_go) / -0.629 | -0.062 (bv0.5) / -0.668 | -0.073 (macro_go) / -0.683 | -0.098 (npc_clone) / -0.722 | +0.873 (macro_go) / +0.075 |
+
+  Mean first accusation tick over the 17 Hiders: 22.1 / 31.2 / 24.2 / 20.8 / 36.7.
+- **Verdict / notes:** Every split Detector beats every one of the 17 Hiders on average (all Hider payoffs < 0), incl.
+  the 4 held-out ones. Old PPO Detectors (earlier entries) were near chance against NPC-like Hiders. Best mean:
+  Stop(step5) -0.722; best worst case: Thr(1.5M) -0.130 (CIs overlap among the four split Detectors on most rows).
+  Step 5 bought a large gain against the macro Hiders (0.14-0.34 -> 0.70-0.88 detected), which it trained on, and
+  small losses on the NPC-like held-out Hiders (bv0.5 0.69 -> 0.61, visitor_clone 0.70 -> 0.62 for the stopper).
+  The remaining weakness is impatience against NPC-like Hiders (npc_clone: the Detector should wait for DEADLINE;
+  it still runs out of guesses ~40-70% of the time). The macro Hiders did not get to adapt to the step-5 Detectors,
+  so this is not an equilibrium. Stopped at ~7.07M of the 10M cap: the last round's gains are against opponents it
+  trained on, not a general improvement. Nothing exported to the web (the web game cannot load these Detectors yet).
+  Non-benchmark variant, no G1-G5 claim.
+- **Next:** another alternation round (macro Hider vs Stop(step5), then the Detector vs that Hider); a patience signal
+  for NPC-like Hiders (more npc_clone-like opponents, or a "never accuse below p" floor tuned on them); a web export
+  path for the split Detector (suspicion net + stopper in NumPy).

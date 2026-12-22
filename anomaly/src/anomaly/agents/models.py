@@ -207,14 +207,29 @@ class TorchPolicy:
         nav = role == "hider" and sd["priv.0.weight"].shape[1] == 34  # architecture variant inferred from weights
         net = make_net(role, geom, nav=nav, cfg=arch)
         net.load_state_dict(sd)
-        return cls(net, role, deterministic)
+        pol = cls(net, role, deterministic)
+        # A Hider trained with more Detector tools (pull / track) can play a config without them: the missing inputs
+        # are exactly what it would see if the Detector never used those tools (pull flag 0, no track, cooldown 0).
+        pol.n_scalars = net.enc.sc[0].in_features
+        pol.needs_tracked = net.enc.track
+        if role == "detector" and (pol.n_scalars != n_scalars(cfg)):
+            raise ValueError("detector checkpoint was trained with a different tool set than this config")
+        return pol
 
     def reset(self, rng):
         self.gen.manual_seed(int(rng.integers(2**62)))
 
+    def _adapt(self, obs):
+        ns = getattr(self, "n_scalars", None)
+        if ns is not None and obs["scalars"].shape[0] < ns:
+            obs = dict(obs, scalars=np.concatenate([obs["scalars"], np.zeros(ns - obs["scalars"].shape[0], np.float32)]))
+        if getattr(self, "needs_tracked", False) and "tracked" not in obs:
+            obs = dict(obs, tracked=np.zeros(obs["cleared"].shape[0], np.float32))
+        return obs
+
     @torch.no_grad()
     def act(self, obs, mask):
-        o = collate([obs], self.role)
+        o = collate([self._adapt(obs)], self.role)
         m = torch.as_tensor(mask).unsqueeze(0)
         dist, _ = self.net(o, m)
         a = dist.mode() if self.det else dist.sample(self.gen)

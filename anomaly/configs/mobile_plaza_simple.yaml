@@ -1,0 +1,9 @@
+# MOBILE PLAZA, SIMPLE TOOLS: the same rules as mobile_plaza.yaml (map, crowd 3-11, guesses ceil 30%, last miss ends
+# the case, mission, NPCs, payoffs) with two Detector tools removed: pull pulses and tracking. Push pulses stay.
+# Reason (log.md 2026-12-22): tracking adds no information for an AI Detector (it already sees every position) and
+# pull was used ~0.03 times per case; both only enlarge the action space. Used for the suspicion-model Detector.
+inherit: mobile_plaza.yaml
+detector:
+  pulse_pull: false
+  track:
+    enabled: false
