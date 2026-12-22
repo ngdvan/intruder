@@ -2,16 +2,16 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>ANOMALY — find the intruder</title>
 <meta name="description" content="Play the Detector against a reinforcement-learning Hider: one of the runners has a secret mission. Find it before it escapes.">
 <link rel="icon" href="data:,">
-<link rel="stylesheet" href="play.css?v=12"><link rel="stylesheet" href="plaza.css?v=12">
-<link rel="stylesheet" href="casebook.css?v=12">
+<link rel="stylesheet" href="play.css?v=15"><link rel="stylesheet" href="plaza.css?v=15">
+<link rel="stylesheet" href="casebook.css?v=15">
 </head>
 <body>
 <header class="topbar">
-  <div class="brand">ANOMALY <span class="muted">/ &nbsp; CITY PLAZA</span></div>
+  <div class="brand">ANOMALY <span class="muted">/ &nbsp; <span id="mapName">CITY PLAZA</span></span></div>
   <div class="spacer"></div>
   <div class="score" id="score" title="Your record against the trained Hider (this browser only)"></div>
 </header>
@@ -56,13 +56,23 @@
     <div class="canvas-wrap">
       <canvas id="arena" width="600" height="1080" aria-label="Game board"></canvas>
       <div id="banner" role="status" hidden></div>
-      <div id="menu" class="menu" role="menu" hidden></div>
       <div id="overlay" class="overlay">
         <div class="overlay-card">
           <h2 id="ovTitle">Loading…</h2>
           <p id="ovText">Starting the Python runtime (first visit downloads ~10 MB).</p>
           <button id="ovBtn" hidden>Start</button>
         </div>
+      </div>
+    </div>
+    <div class="actionbar">
+      <div class="target" id="target" aria-live="polite"></div>
+      <div class="actions" role="toolbar" aria-label="Detector actions">
+        <button class="act" id="aPlay" disabled title="Play / pause (Space)"><svg viewBox="0 0 24 24" aria-hidden="true"><path class="i-play" d="M8 5v14l11-7z"/><path class="i-pause" d="M8 5v14M16 5v14"/></svg><span>Play</span></button>
+        <button class="act danger" id="aAccuse" disabled title="Accuse the selected runner"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="7.5"/><path d="M12 1.5v5M12 17.5v5M1.5 12h5M17.5 12h5"/><circle cx="12" cy="12" r="1.2" class="dot"/></svg><span>Accuse</span><b class="badge" id="bAccuse"></b></button>
+        <button class="act" id="aTrack" disabled title="Track the selected runner"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.6-6.5 10-6.5S22 12 22 12s-3.6 6.5-10 6.5S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg><span>Track</span><b class="badge" id="bTrack"></b></button>
+        <button class="act" id="aPush" disabled title="Push pulse at the selected spot"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="2" class="dot"/><path d="M12 8V2M9.5 4.5 12 2l2.5 2.5M12 16v6M9.5 19.5 12 22l2.5-2.5M8 12H2M4.5 9.5 2 12l2.5 2.5M16 12h6M19.5 9.5 22 12l-2.5 2.5"/></svg><span>Push</span><b class="badge" id="bPush"></b></button>
+        <button class="act" id="aPull" disabled title="Pull pulse at the selected spot"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="2" class="dot"/><path d="M12 2v6M9.5 5.5 12 8l2.5-2.5M12 22v-6M9.5 18.5 12 16l2.5 2.5M2 12h6M5.5 9.5 8 12l-2.5 2.5M22 12h-6M18.5 9.5 16 12l2.5 2.5"/></svg><span>Pull</span><b class="badge" id="bPull"></b></button>
+        <button class="act" id="aFull" title="Full screen (F)"><svg viewBox="0 0 24 24" aria-hidden="true"><path class="i-enter" d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/><path class="i-exit" d="M9 4v5H4M15 4v5h5M20 15h-5v5M4 15h5v5"/></svg><span>Full</span></button>
       </div>
     </div>
     <div class="row transport">
@@ -72,7 +82,7 @@
       <button id="live" hidden>Live</button>
       <button id="report" hidden>Report</button>
     </div>
-    <p class="hint" id="hint">Click a runner or the ground: a menu shows every action. Space = play / pause.</p>
+    <p class="hint" id="hint">Tap a runner or the ground, then use the buttons under the map. Space = play / pause.</p>
   </section>
 
   <aside class="side">
@@ -109,12 +119,14 @@
         <li><b>Track</b> (25-tick cooldown): highlights one runner's path for 10 ticks.</li>
         <li>You win if you catch the Hider, or if it hasn't escaped by tick 180 (a smaller win). You lose if it escapes.</li>
       </ul>
-      <p class="muted">Click a runner for Accuse / Track / Push / Pull; click empty ground for Push / Pull there. The game pauses
-        while the menu is open, and your action happens on the next tick. Space = play / pause, M = sound.
+      <p class="muted">Tap a runner to select it for Accuse or Track (a pulse then hits the area around it); tap empty ground to aim a pulse there.
+        Use the buttons under the map; the game keeps running, and your action happens on the next tick. ⛶ Full = full-screen play. Space = play / pause, M = sound.
         Rewind reviews the last 15 ticks without undoing actions. Predict the next station a runner enters. Leaving and returning counts. Right-click a runner to mark high suspicion. The music speeds up as the clock runs down; it only knows the time, never where the Hider is.</p>
     </details>
 
-    <div class="card settings"><button id="daily" title="Same seed and five runners all day. First completed case counts, resets at midnight UTC.">Daily case</button>      <label class="field">Crowd
+    <div class="card settings"><button id="daily" title="Same seed and five runners all day. First completed case counts, resets at midnight UTC.">Daily case</button>      <label class="field">Map
+        <select id="map" title="Visual theme only: the layout, stations and rules stay the same"></select>
+      </label>      <label class="field">Crowd
         <select id="crowd" title="Number of scripted crowd runners (plus 1 Hider)">
           <option value="2">2 NPCs</option><option value="3">3 NPCs</option><option value="4" selected>4 NPCs</option>
           <option value="5">5 NPCs</option><option value="6">6 NPCs</option><option value="7">7 NPCs</option>
@@ -139,7 +151,7 @@
 
 <script src="https://cdn.jsdelivr.net/pyodide/v0.26.4/full/pyodide.js"></script>
 
-<script src="sound.js?v=12"></script>
-<script type="module" src="game.js?v=12"></script>
+<script src="sound.js?v=15"></script>
+<script type="module" src="game.js?v=15"></script>
 </body>
 </html>

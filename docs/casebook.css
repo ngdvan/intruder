@@ -14,7 +14,7 @@ button,select{font-size:13px;padding:6px 9px}
 #clock{font-size:14px;font-variant-numeric:tabular-nums}
 .strip button,.transport button{min-height:34px}
 .canvas-wrap{overflow:hidden;background:linear-gradient(110deg,#13252d,#071016);border:1px solid var(--border)}
-canvas{max-height:calc(100dvh - 255px)}
+canvas{max-height:calc(100dvh - 330px)}
 .transport{margin-top:9px}
 #timeline{min-width:42px;flex:1;accent-color:var(--accent);cursor:pointer}
 #roster{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
@@ -55,13 +55,12 @@ dialog .row button{flex:1}
 .layout{display:flex;flex-direction:column;gap:10px;padding:9px}
 .side{display:contents}.hud{order:-2}.board{order:-1}
 .brief,.hint{display:none}
-canvas{max-height:calc(100dvh - 292px)}
+canvas{max-height:calc(100dvh - 345px)}
 .toolbar{margin-bottom:5px}
 .toolbar button,.toolbar select,.transport button{font-size:12px;padding:4px 6px;min-height:36px}
 #btnPlay{min-width:60px}.toolbar select{width:64px}
 .strip{padding-bottom:5px}.transport{margin-top:4px}
 #clock{font-size:12px}.casebook .card{padding:12px}
-.menu{max-height:100%;overflow:auto}
 }
 #timeLeft{margin:0 0 6px;height:5px;accent-color:var(--warning,var(--accent))}
 #hGuess::after{content:attr(data-rounds);margin-left:4px;letter-spacing:1px;vertical-align:2px;font-size:9px}
@@ -70,3 +69,45 @@ canvas{max-height:calc(100dvh - 292px)}
 #forecastStatus:empty{display:none}
 @media(max-width:480px){.transport{gap:3px}.transport button{padding-inline:5px}#timeline{min-width:32px;padding:0}}
 
+
+/* action bar under the map (replaces the pop-up menu) */
+.actionbar{margin-top:8px;display:flex;flex-direction:column;gap:6px}
+.target{font-size:12.5px;color:var(--text-secondary);text-align:center;min-height:1.35em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.target b{color:var(--text-primary)}
+.target .chip{display:inline-block;width:10px;height:10px;border-radius:50%;vertical-align:-1px}
+.actions{display:flex;gap:6px;justify-content:center}
+.act{position:relative;flex:1 1 0;max-width:96px;min-width:0;min-height:56px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;padding:6px 2px 5px;border-radius:14px;background:var(--surface-2);border:1px solid var(--border);color:var(--text-primary);font-size:11px;font-weight:650;line-height:1;touch-action:manipulation;-webkit-tap-highlight-color:transparent}
+.act svg{width:25px;height:25px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.act svg .dot{fill:currentColor}
+.act:not(:disabled):hover{border-color:var(--accent)}
+.act:not(:disabled):active{transform:scale(.94)}
+.act:disabled{opacity:.36}
+.act.danger:not(:disabled){color:var(--danger);border-color:color-mix(in srgb,var(--danger) 45%,var(--border))}
+#aPush:not(:disabled),#aPull:not(:disabled){color:#c4a8ff}
+#aPlay{background:var(--accent);color:#0d2727;border-color:transparent}
+#aPlay svg .i-play{fill:currentColor;stroke:none}
+#aPlay .i-pause,#aPlay.on .i-play{display:none}
+#aPlay.on .i-pause{display:inline}
+#aPlay .i-pause{stroke-width:3.4}
+.act .i-exit,body.full .act .i-enter{display:none}
+body.full .act .i-exit{display:inline}
+.badge{position:absolute;top:3px;right:4px;min-width:17px;padding:0 4px;border-radius:9px;background:#0b151b;border:1px solid var(--border);color:var(--text-primary);font-size:10px;line-height:15px;font-weight:750}
+.badge:empty{display:none}
+.badge.cd{color:#ffbe54}
+canvas{cursor:pointer}
+/* no grey/blue tap flash, long-press callout, text selection or double-tap zoom on the map (phones) */
+body{-webkit-tap-highlight-color:transparent}
+canvas,.actionbar{-webkit-tap-highlight-color:transparent;-webkit-touch-callout:none;-webkit-user-select:none;user-select:none;touch-action:manipulation}
+
+/* full screen: only the clock, the map and the action bar */
+body.full{overflow:hidden}
+body.full .topbar,body.full .casebook,body.full .side,body.full .toolbar,body.full .transport,body.full .hint{display:none}
+body.full .layout{display:block;padding:0;margin:0;max-width:none}
+body.full .board{position:fixed;inset:0;z-index:20;display:flex;flex-direction:column;background:var(--bg);
+  padding:max(6px,env(safe-area-inset-top)) max(6px,env(safe-area-inset-right)) max(8px,env(safe-area-inset-bottom)) max(6px,env(safe-area-inset-left))}
+body.full .strip{padding:0 4px 3px}
+body.full #timeLeft{margin:0 0 5px}
+body.full .canvas-wrap{flex:1 1 0;min-height:0;display:flex;align-items:center;justify-content:center}
+body.full canvas{max-width:100%;max-height:100%;width:auto;height:auto;min-height:0}
+body.full .actionbar{margin-top:6px}
+body.full .act{min-height:60px}

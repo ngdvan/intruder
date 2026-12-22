@@ -1,4 +1,4 @@
-import {stationTitle} from "./plaza.js";
+import {stationTitle} from "./plaza.js?v=15";
 
 const $ = id => document.getElementById(id);
 const levels = [[0,"Rookie"],[100,"Investigator"],[350,"Inspector"],[800,"Master Detective"]];

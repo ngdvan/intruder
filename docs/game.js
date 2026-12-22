@@ -1,7 +1,7 @@
-import * as audio from "./audio.js";
-import {career,createNotebook} from "./casebook.js";
-import {createPlaza,stationTitle} from "./plaza.js";
-import * as fx from "./effects.js";
+import * as audio from "./audio.js?v=15";
+import {career,createNotebook} from "./casebook.js?v=15";
+import {createPlaza,stationTitle,THEMES} from "./plaza.js?v=15";
+import * as fx from "./effects.js?v=15";
 /* ANOMALY play page: human Detector vs trained RL Hider. The simulator runs in Pyodide (same Python rules as
    training); the Hider network runs in NumPy from exported weights. */
 "use strict";
@@ -17,7 +17,7 @@ const nameOf = (s) => NAMES[s] || `Runner ${s}`;
 
 const G = {
   py: null, game: null, geo: null, st: null, hist: [], sel: -1, playing: false, timer: null,
-  pending: null, previewTile: -1, scored: true, ready: false,
+  pending: null, target: -1, hoverPulse: false, scored: true, ready: false,
 };
 
 /* ------------------------------------------------------------------ boot */
@@ -58,16 +58,21 @@ game = PlazaGame(json.loads(cfg_text), weights_js.to_py().tobytes(), json.loads(
     const c = $("arena");
     G.cell = 60;
     say("City Plaza", "Preparing the 3D scene…");
-    G.scene = await createPlaza(G.geo,G.cell);
+    G.theme = savedTheme();
+    $("map").replaceChildren(...Object.entries(THEMES).map(([id, t]) => new Option(t.name, id)));
+    $("map").value = G.theme;
+    G.scene = await createPlaza(G.geo,G.cell,G.theme);
+    $("mapName").textContent = G.scene.name.toUpperCase();
     c.width = G.scene.background.width;
     c.height = G.scene.background.height;
     // Crop only the decorative edges on narrow screens.
     function fit(){
       const pad=G.geo.width>15?5:window.innerWidth>1080?5.5:window.innerWidth>810?3.5:1.5;
-      G.scene.padX=pad;
+      G.scene.padX=G.geo.width>15||!document.body.classList.contains("full")?pad:Math.min(pad,1.5);
       c.width=G.cell*(G.geo.width+2*pad);
       if(G.st)render();
     }
+    G.fit=fit;
     fit();
     window.addEventListener("resize",fit);
     $("about").innerHTML = `Hider: PPO + league self-play, ${meta.ticks.toLocaleString()} training ticks, ` +
@@ -99,6 +104,40 @@ function savedCrowd() {
   try { n = parseInt(localStorage.getItem("anomaly_crowd") || "4", 10); } catch (e) { /* storage unavailable */ }
   return Number.isFinite(n) && n >= 2 && n <= 10 ? n : 4;
 }
+
+/* Map theme: visual only (same layout, stations, rules and Hider). ?map=<id> in the URL picks one for playtests. */
+function savedTheme() {
+  const url = new URLSearchParams(location.search).get("map");
+  if (url && THEMES[url]) return url;
+  try { const t = localStorage.getItem("anomaly_map"); if (t && THEMES[t]) return t; } catch (e) { /* storage unavailable */ }
+  return "city";
+}
+async function switchTheme(id) {
+  if (!G.ready || !THEMES[id] || id === G.theme || fx.aiming()) { $("map").value = G.theme; return; }
+  const resume = G.playing;
+  stop();
+  $("map").disabled = true;
+  say("Loading map…", THEMES[id].name);
+  try {
+    G.scene = await createPlaza(G.geo, G.cell, id);
+    G.theme = id;
+    try { localStorage.setItem("anomaly_map", id); } catch (e) { /* storage unavailable */ }
+  } catch (e) {
+    console.error(e);
+    notify("Could not load " + THEMES[id].name);
+  }
+  $("map").disabled = false; $("map").value = G.theme;
+  $("mapName").textContent = G.scene.name.toUpperCase();
+  G.fit();
+  describeCrowd();
+  [...$("forecast").options].forEach((o) => { o.text = stationTitle(o.value); });
+  book.update();
+  $("overlay").hidden = !!G.st;
+  G.panelState = null;
+  render();
+  if (resume && G.st && !G.st.done) play();
+}
+$("map").onchange = () => switchTheme($("map").value);
 
 function describeCrowd() {
   const n = G.nNpc;
@@ -155,14 +194,15 @@ function newGame(daily=false) {
   G.hist = [G.st.positions];
   G.prev = G.st.positions; G.tickAt = 0; G.tickDur = 1;
   G.dir = G.st.positions.map((_, i) => (i % 3 - 1)*.5); G.moving = G.st.positions.map(() => false);
-  G.sel = -1; G.pending = null; G.previewTile = -1;
-  $("menu").hidden=true; MENU.open=false; MENU.resume=false;
+  G.face = G.dir.slice(); G.walkW = G.dir.map(() => 0); G.odo = G.dir.map(() => 0); G.drawn = null; G.chatCache = []; G.lastDraw = 0; G.speech = [];
+  G.sel = -1; G.pending = null;
+  G.target=-1; G.hoverPulse=false;
   G.scored = true;
   book.reset();
   timeline();
   if(G.daily)notify("Daily case · "+G.daily+" UTC");
   $("overlay").hidden = true;
-  $("btnPlay").disabled = false; $("btnStep").disabled = false;
+  $("btnPlay").disabled = $("btnStep").disabled = $("aPlay").disabled = false;
   G.audioStarted = false;
   SND.setState(0, G.geo.rules.horizon, G.st.guesses, G.geo.rules.guesses);
   render();
@@ -179,14 +219,15 @@ function tick() {
   if(!G.st.done || !["DETECTED","OUT_OF_GUESSES"].includes(G.st.reveal.outcome)) book.observe(before);
   book.update();
   timeline();
-  G.prev = before;
+  G.prev = G.drawn && G.drawnK === G.frames.length - 2 && G.drawn.length === before.length ? G.drawn : before;
   G.st.positions.forEach(([x, y], i) => {
     const dx = x - before[i][0], dy = y - before[i][1];
     G.moving[i] = dx !== 0 || dy !== 0;
     if (dx || dy) G.dir[i] = Math.atan2(dx,dy);
   });
   G.tickAt = performance.now();
-  G.tickDur = G.playing ? Math.min(600, Math.max(120, 700 / +$("speed").value)) : 220;
+  // Visual only: while playing, a move lasts the whole tick interval, so runners walk without stop-and-go.
+  G.tickDur = G.playing ? 1000 / +$("speed").value : 260;
   fx.arrivals(G.geo.stations,before,G.st.positions,G.tickAt + G.tickDur);
   // sound: public state only (tick, guesses, positions, public events)
   SND.setState(G.st.t, G.geo.rules.horizon, G.st.guesses, G.geo.rules.guesses);
@@ -202,11 +243,12 @@ function play() {
   if (!G.audioStarted) { SND.start(); G.audioStarted = true; }
   SND.setState(G.st.t,G.geo.rules.horizon,G.st.guesses,G.geo.rules.guesses);
   audio.pressure(G.st.guesses===1);
-  G.playing = true; $("btnPlay").textContent = "❚❚ Pause"; SND.setPaused(false);
+  G.playing = true; $("btnPlay").textContent = "❚❚ Pause"; playIcon(); SND.setPaused(false);
   const loop = () => { if (!G.playing) return; tick(); if (G.playing) G.timer = setTimeout(loop, 1000 / +$("speed").value); };
   G.timer = setTimeout(loop, 1000 / +$("speed").value);
 }
-function stop() { audio.pressure(false); G.playing = false; clearTimeout(G.timer); $("btnPlay").textContent = "▶ Play"; SND.setPaused(true); }
+function stop() { audio.pressure(false); G.playing = false; clearTimeout(G.timer); $("btnPlay").textContent = "▶ Play"; playIcon(); SND.setPaused(true); }
+function playIcon() { $("aPlay").classList.toggle("on", G.playing); $("aPlay").querySelector("span").textContent = G.playing ? "Pause" : "Play"; }
 
 /* queue an action for the next tick; when paused, take that tick right away */
 function submit(kind, arg) {
@@ -224,13 +266,13 @@ function notify(text,ms=2100) {
 
 const book=createNotebook(G,nameOf,slot=>{
   if(fx.aiming())return;
-  stop(); G.sel=slot; book.update();render();
+  stop(); G.sel=slot; G.target=-1; book.update();updateBar();render();
 },notify);
 
 function finish() {
   const {won,title}=book.finish();
   SND.end(won);
-  $("btnPlay").disabled=$("btnStep").disabled=true;
+  $("btnPlay").disabled=$("btnStep").disabled=$("aPlay").disabled=true;
   $("report").hidden=false;
   $("rewind").textContent="Replay";
   G.revealAt=performance.now();
@@ -255,15 +297,17 @@ function timeline() {
   $("live").textContent=G.st.done?"End":"Live";
   $("reviewPlay").hidden=!review;
   $("reviewPlay").textContent=G.replaying?"Pause":"▶ Review";
-  $("btnPlay").disabled=$("btnStep").disabled=review||G.st.done||fx.aiming();
+  $("btnPlay").disabled=$("btnStep").disabled=$("aPlay").disabled=review||G.st.done||fx.aiming();
+  updateBar();
 }
 function review(frame, playing=false){
   if (!G.st||fx.aiming())return;
   clearTimeout(G.reportTimer);
-  stop();closeMenu(false);
+  stop();
   fx.resetEffects();
   $("banner").hidden=true;
   G.cursor=frame;
+  G.speech=[];
   G.replaying=playing;
   G.frameTime=performance.now();
   G.revealAt=-Infinity;
@@ -301,136 +345,149 @@ function cellFromEvent(e) {
   const c = $("arena"), r = c.getBoundingClientRect();
   return [Math.floor((e.clientX - r.left) * (c.width / r.width) / G.cell)-G.scene.padX, Math.floor((e.clientY - r.top) * (c.height / r.height) / G.cell)-G.scene.padY];
 }
+function cellFloat(e) {
+  const c = $("arena"), r = c.getBoundingClientRect();
+  return [(e.clientX - r.left) * (c.width / r.width) / G.cell - G.scene.padX, (e.clientY - r.top) * (c.height / r.height) / G.cell - G.scene.padY];
+}
 function tileOf([x, y]) {
   const distances = G.geo.pulse_centers.map(([px,py]) => (px-x)**2+(py-y)**2);
   return distances.indexOf(Math.min(...distances));
 }
 
-/* ------------------------------------------------------------------ click menu: every action is chosen here */
-const MENU = { open: false, resume: false, tile: -1 };
+/* ------------------------------------------------------------------ selection + action bar (no pop-up menu) */
+/* Tap a runner: it becomes the target for Accuse / Track, and a pulse hits the area around it.
+   Tap the ground: aim a pulse there (tap again to clear). The game keeps running. */
+function pick(e) {
+  if (fx.aiming() || G.cursor!=null || !G.st || G.st.done) return;
+  const p = cellFromEvent(e), st = G.st;
+  if (p[0]<0||p[1]<0||p[0]>=G.geo.width||p[1]>=G.geo.height) return;
+  let dot = -1, bd = 1.6;  // nearest runner within ~1.5 cells (easier on touch screens)
+  const q = cellFloat(e);
+  (G.drawn || st.positions).forEach(([x, y], s) => { const d = Math.hypot(x + .5 - q[0], y + .5 - q[1]); if (d < bd) { bd = d; dot = s; } });
+  if (dot >= 0) { G.sel = dot; G.target = -1; }
+  else { const t = tileOf(p); G.sel = -1; G.target = G.target === t ? -1 : t; }
+  book.update(); updateBar(); render();
+}
+const pulseTile = () => !G.st ? -1 : G.sel >= 0 ? tileOf(G.st.positions[G.sel]) : G.target;
 
-function openMenu(e) {
-  if (fx.aiming() || G.cursor!=null) return;
-  const st = G.st;
-  if (!st || st.done) return;
-  const p = cellFromEvent(e);
-  if(p[0]<0||p[1]<0||p[0]>=G.geo.width||p[1]>=G.geo.height)return;
-  let dot = -1, bd = 1.6;  // nearest dot within ~1.5 cells (easier on touch screens)
-  st.positions.forEach(([x, y], s) => { const d = Math.hypot(x - p[0], y - p[1]); if (d < bd) { bd = d; dot = s; } });
-  if (dot >= 0) { G.sel = dot; book.update(); }
-  const tile = tileOf(dot >= 0 ? st.positions[dot] : p);
-  MENU.tile = tile;
-  if (!MENU.open) MENU.resume = G.playing;
-  stop();
-  const R = G.geo.rules, cleared = dot >= 0 && st.cleared.includes(dot);
-  const pulseWhy = st.charges <= 0 ? "no charges left" : st.pulse_cd > 0 ? `cooldown ${st.pulse_cd}` : "";
-  const items = [];
-  if (dot >= 0) {
-    items.push({ head: `<span class="chip" style="background:${slotColor(dot)}"></span> ${nameOf(dot)}${cleared ? " · cleared" : ""}` });
-    items.push({label:"Notebook",kind:"inspect",arg:dot,note:"Mark / predict"});
-    items.push({ label: `Accuse ${nameOf(dot)}`, cls: "danger", kind: "accuse", arg: dot,
-      why: cleared ? "already cleared" : st.guesses <= 0 ? "no guesses left" : "", note: `${st.guesses} ${st.guesses === 1 ? "guess" : "guesses"} left` });
-    if (R.track) items.push({ label: `Track ${nameOf(dot)}`, kind: "track", arg: dot,
-      why: st.tracked >= 0 ? "a track is running" : st.track_cd > 0 ? `cooldown ${st.track_cd}` : "", note: `${R.track_duration} ticks` });
-  } else {
-    items.push({ head: "Pulse this area" });
+function actionState() {
+  const st = G.st, R = G.geo.rules, off = !st || st.done || G.cursor!=null || fx.aiming();
+  const sel = G.sel, cleared = sel >= 0 && st && st.cleared.includes(sel), tile = pulseTile();
+  const pulseWhy = st.charges <= 0 ? "No pulse charges left" : st.pulse_cd > 0 ? `Pulse cooldown ${st.pulse_cd}` : tile < 0 ? "Tap a runner or the ground first" : "";
+  return {
+    accuse: { why: off ? "-" : st.guesses <= 0 ? "No guesses left" : sel < 0 ? "Tap a runner first" : cleared ? `${nameOf(sel)} is already cleared` : "",
+              badge: st ? String(st.guesses) : "", cd: false, ok: `Accuse ${nameOf(sel)} · ${st.guesses} ${st.guesses === 1 ? "guess" : "guesses"} left` },
+    track:  { why: off ? "-" : !R.track ? "Not available" : st.tracked >= 0 ? "A track is running" : st.track_cd > 0 ? `Track cooldown ${st.track_cd}` : sel < 0 ? "Tap a runner first" : "",
+              badge: st.tracked >= 0 ? "on" : st.track_cd > 0 ? String(st.track_cd) : "", cd: st.track_cd > 0, ok: `Track ${nameOf(sel)} for ${R.track_duration} ticks` },
+    push:   { why: off ? "-" : pulseWhy, badge: st.pulse_cd > 0 ? String(st.pulse_cd) : String(st.charges), cd: st.pulse_cd > 0, ok: `Push pulse · ${st.charges} left` },
+    pull:   { why: off ? "-" : !R.pull ? "Not available" : pulseWhy, badge: st.pulse_cd > 0 ? String(st.pulse_cd) : String(st.charges), cd: st.pulse_cd > 0, ok: `Pull pulse · ${st.charges} left` },
+  };
+}
+const ACT = { accuse: "aAccuse", track: "aTrack", push: "aPush", pull: "aPull" };
+function updateBar() {
+  if (!G.st) return;
+  const s = actionState(), st = G.st;
+  for (const [k, id] of Object.entries(ACT)) {
+    const b = $(id), a = s[k];
+    b.disabled = !!a.why;
+    b.title = a.why && a.why !== "-" ? a.why : a.ok;
+    const badge = b.querySelector(".badge");
+    badge.textContent = a.badge; badge.classList.toggle("cd", a.cd);
   }
-  items.push({ label: "Push pulse here", kind: "push", arg: tile, why: pulseWhy, note: `${st.charges} left`, pulse: true });
-  if (R.pull) items.push({ label: "Pull pulse here", kind: "pull", arg: tile, why: pulseWhy, note: `${st.charges} left`, pulse: true });
-  items.push({ label: "Do nothing", kind: "close" });
-  const m = $("menu");
-  m.innerHTML = "";
-  items.forEach((it) => {
-    if (it.head) { const h = document.createElement("div"); h.className = "menu-head"; h.innerHTML = it.head; m.appendChild(h); return; }
-    const b = document.createElement("button");
-    b.className = "menu-item " + (it.cls || "");
-    b.disabled = !!it.why;
-    b.innerHTML = `<span>${it.label}</span><span class="menu-note">${it.why || it.note || ""}</span>`;
-    if (it.pulse) {
-      b.onmouseenter = () => { G.previewTile = tile; render(); };
-      b.onmouseleave = () => { G.previewTile = -1; render(); };
+  $("aPull").hidden = !G.geo.rules.pull;
+  $("aTrack").hidden = !G.geo.rules.track;
+  const t = $("target");
+  if (G.cursor!=null) t.textContent = "Review · actions are off";
+  else if (st.done) t.textContent = "Case closed";
+  else if (G.pending) t.textContent = `Queued for next tick: ${G.pending.kind} ${G.pending.kind === "track" || G.pending.kind === "accuse" ? nameOf(G.pending.arg) : "near the " + nearStation(G.pending.arg)}`;
+  else if (G.sel >= 0) t.innerHTML = `<span class="chip" style="background:${slotColor(G.sel)}"></span> <b>${nameOf(G.sel)}</b>${st.cleared.includes(G.sel) ? " · cleared" : ""} · pulse hits the area around them`;
+  else if (G.target >= 0) t.textContent = `Pulse aimed near the ${nearStation(G.target)}`;
+  else t.textContent = "Tap a runner or the ground";
+}
+
+function act(kind) {
+  if ($(ACT[kind]).disabled) return;
+  const resume = G.playing;
+  if (kind === "accuse") {
+    stop();
+    const arg = G.sel;
+    if (G.st.guesses === 1) {
+      const dialog = $("confirmLast");
+      dialog.returnValue = "cancel";
+      $("confirmName").textContent = "Accuse " + nameOf(arg) + "?";
+      dialog.onclose = () => {
+        if (dialog.returnValue === "fire") fire(arg, resume);
+        else if (resume) play();
+      };
+      dialog.showModal();
+      return;
     }
-    b.onclick = (ev) => { ev.stopPropagation(); choose(it.kind, it.arg); };
-    m.appendChild(b);
-  });
-  // place next to the click, kept inside the board
-  const wrap = $("arena").parentElement.getBoundingClientRect();
-  m.hidden = false;
-  const mw = m.offsetWidth, mh = m.offsetHeight;
-  let x = e.clientX - wrap.left + 14, y = e.clientY - wrap.top + 14;
-  if (x + mw > wrap.width - 4) x = e.clientX - wrap.left - mw - 14;
-  if (y + mh > wrap.height - 4) y = Math.max(4, wrap.height - mh - 4);
-  m.style.left = Math.max(4, x) + "px"; m.style.top = Math.max(4, y) + "px";
-  MENU.open = true;
-  G.previewTile = dot < 0 ? tile : -1;
-  render();
-}
-
-function closeMenu(resume) {
-  if (!MENU.open) return;
-  $("menu").hidden = true;
-  MENU.open = false;
-  G.previewTile = -1;
-  if (resume && MENU.resume) play();
-  render();
-}
-
-function choose(kind, arg) {
-  const resume = MENU.resume;
-  MENU.resume = false;
-  closeMenu(false);
-  if(kind==="inspect"){
-    $("inspector").scrollIntoView({block:"nearest"});
-    $("pin").focus({preventScroll:true});
-    return;
+    return fire(arg, resume);
   }
-  if(kind==="accuse" && G.st.guesses===1){
-    const dialog=$("confirmLast");
-    dialog.returnValue="cancel";
-    $("confirmName").textContent="Accuse "+nameOf(arg)+"?";
-    dialog.onclose=()=>{
-      if(dialog.returnValue==="fire")fire(arg,resume);
-      else if(resume)play();
-    };
-    dialog.showModal();
-    return;
-  }
-  if (kind === "accuse") return fire(arg,resume);
-  if (kind !== "close") submit(kind, arg);
-  if (resume && G.st && !G.st.done) play();
+  const arg = kind === "track" ? G.sel : pulseTile();
+  if (kind !== "track") G.target = -1;
+  submit(kind, arg);
+  updateBar();
 }
 function fire(arg,resume) {
     $("btnNew").disabled=$("daily").disabled=true;
     $("inspector").inert=true;
     // Keep the simulation paused until impact, then apply exactly one normal action.
-    $("btnPlay").disabled = $("btnStep").disabled = true;
+    $("btnPlay").disabled = $("btnStep").disabled = $("aPlay").disabled = true;
     audio.trigger(matchMedia("(prefers-reduced-motion: reduce)").matches ? .14 : .754);
     fx.aim(arg, () => {
-      $("btnPlay").disabled = $("btnStep").disabled = false;
+      $("btnPlay").disabled = $("btnStep").disabled = $("aPlay").disabled = false;
       $("btnNew").disabled=$("daily").disabled=false;
       $("inspector").inert=false;
       submit("accuse",arg);
       if (resume && !G.st.done) play();
+      timeline();
     });
     timeline();
 }
+for (const [k, id] of Object.entries(ACT)) {
+  $(id).onclick = () => act(k);
+  if (k === "push" || k === "pull") {
+    $(id).onpointerenter = () => { G.hoverPulse = true; render(); };
+    $(id).onpointerleave = () => { G.hoverPulse = false; render(); };
+  }
+}
+$("aPlay").onclick = () => $("btnPlay").click();
 
-$("arena").addEventListener("click", (e) => { e.stopPropagation(); openMenu(e); });
+/* Full screen: the board fills the screen with the action bar at the bottom. Uses the Fullscreen API where it exists
+   (Android, desktop) and a fixed full-window layout everywhere (iPhone Safari has no page fullscreen). */
+function setFull(on) {
+  document.body.classList.toggle("full", on);
+  $("aFull").querySelector("span").textContent = on ? "Exit" : "Full";
+  $("aFull").title = on ? "Leave full screen (F)" : "Full screen (F)";
+  if (on && document.documentElement.requestFullscreen && !document.fullscreenElement) {
+    document.documentElement.requestFullscreen({ navigationUI: "hide" }).then(() => {
+      try { screen.orientation.lock("portrait").catch(() => {}); } catch (e) { /* not supported */ }
+    }).catch(() => {});
+  } else if (!on && document.fullscreenElement) document.exitFullscreen().catch(() => {});
+  if (G.fit) G.fit();
+}
+$("aFull").onclick = () => setFull(!document.body.classList.contains("full"));
+document.addEventListener("fullscreenchange", () => { if (!document.fullscreenElement && document.body.classList.contains("full")) setFull(false); });
+
+$("arena").addEventListener("click", pick);
 $("arena").addEventListener("contextmenu",e=>{
   e.preventDefault();
   if(!G.st || G.st.done || G.cursor!=null || fx.aiming())return;
   const [x,y]=cellFromEvent(e);
   const slot=G.st.positions.findIndex(p=>p[0]===x && p[1]===y);
-  if(slot>=0){G.sel=slot;book.mark(slot,"High");render();}
+  if(slot>=0){G.sel=slot;G.target=-1;book.mark(slot,"High");updateBar();render();}
 });
-document.addEventListener("click", (e) => {  // click outside closes the menu (a toolbar button handles play itself)
-  if (MENU.open && !$("menu").contains(e.target)) closeMenu(!e.target.closest("button"));
-});
-document.addEventListener("keydown", (e) => {  // Space = play / pause, M = sound on / off
-  if (e.target.closest("input,select,textarea,dialog") || fx.aiming()) return;
+document.addEventListener("keydown", (e) => {  // Space = play / pause, M = sound, F = full screen, A / T / P / L = actions
+  if (e.target.closest("input,select,textarea,dialog") || fx.aiming() || e.ctrlKey || e.metaKey || e.altKey) return;
   if (G.cursor!=null && e.key===" ") { e.preventDefault(); $("reviewPlay").click(); return; }
-  if (e.key === " ") { e.preventDefault(); if (MENU.open) closeMenu(false); $("btnPlay").click(); }
-  if (e.key === "m" || e.key === "M") $("btnSound").click();
+  if (e.key === " ") { e.preventDefault(); $("btnPlay").click(); }
+  const k = e.key.toLowerCase();
+  if (k === "m") $("btnSound").click();
+  if (k === "f") $("aFull").click();
+  if (k === "escape" && document.body.classList.contains("full")) setFull(false);
+  const a = { a: "accuse", t: "track", p: "push", l: "pull" }[k];
+  if (a) act(a);
 });
 
 /* ------------------------------------------------------------------ drawing */
@@ -474,9 +531,10 @@ function render() {
     ctx.fillStyle = lit ? "#ffda62" : mi >= 0 ? "#fac4cc" : "rgba(28,28,34,0.72)"; rr(ctx, lx - w / 2, ly - h, w, h, 5); ctx.fill();
     ctx.fillStyle = lit || mi >= 0 ? "#1c1c22" : "#fff4cc"; ctx.fillText(label, lx, ly - 1);
   });
-  // pulse area preview (while the click menu offers a pulse)
-  if (G.previewTile >= 0) {
-    const [px, py] = geo.pulse_centers[G.previewTile], r = geo.pulse_radius;
+  // pulse area preview: the aimed ground spot, or the selected runner's area while a pulse button is hovered
+  const aimTile = reviewing || G.st.done ? -1 : G.hoverPulse ? pulseTile() : G.target;
+  if (aimTile >= 0) {
+    const [px, py] = geo.pulse_centers[aimTile], r = geo.pulse_radius;
     ctx.fillStyle = css("--pulse"); ctx.globalAlpha = 0.12;
     ctx.fillRect((px - r) * cs, (py - r) * cs, (2 * r + 1) * cs, (2 * r + 1) * cs);
     ctx.globalAlpha = 1; ctx.strokeStyle = css("--pulse"); ctx.lineWidth = 2; ctx.setLineDash([6, 4]);
@@ -513,7 +571,8 @@ function render() {
     const [a,b]=G.hist[Math.max(0,k-1)][i];return Math.atan2(x-a,y-b);
   }):G.dir;
   const walking=reviewing?st.positions.map(([x,y],i)=>origin[i][0]!==x||origin[i][1]!==y):G.moving;
-  G.scene.crowd(ctx,st.positions.length,at,dir,walking,f,fx.motionTime(now));
+  const anim = animate3d(now, k, at, dir, walking, f, reviewing);
+  G.scene.crowd(ctx,st.positions.length,at,anim.face,G.walkW,G.odo,fx.motionTime(now),anim.gest);
   const order = st.positions.map((_, i) => i).sort((p, q) => at(p)[1] - at(q)[1]);  // draw back-to-front
   order.forEach((s) => {
     const [fx, fy] = at(s);
@@ -546,12 +605,101 @@ function render() {
     }
     if (s === G.sel) { ctx.strokeStyle = css("--accent"); ctx.lineWidth = 2.5; ctx.beginPath(); ctx.arc(cx, cy, r + 9, 0, 2 * Math.PI); ctx.stroke(); }
   });
+  bubbles(ctx, anim.say, at, cs, now);
   fx.crosshair(ctx,at,cs,now);
   ctx.restore();
-  if(G.panelState!==st || G.panelSelection!==G.sel || G.panelCursor!==G.cursor || G.panelPending!==G.pending){
-    G.panelState=st; G.panelSelection=G.sel; G.panelCursor=G.cursor; G.panelPending=G.pending;
-    renderPanel(st);
+  if(G.panelState!==st || G.panelSelection!==G.sel || G.panelCursor!==G.cursor || G.panelPending!==G.pending || G.panelTarget!==G.target){
+    G.panelState=st; G.panelSelection=G.sel; G.panelCursor=G.cursor; G.panelPending=G.pending; G.panelTarget=G.target;
+    renderPanel(st); updateBar();
   }
+}
+
+/* ------------------------------------------------------------------ crowd life (visual only, public positions only)
+   Smooth turning, walk/idle blending and small talk never touch the simulator or the RNG. Small talk depends only on
+   public positions in the recorded frames, so it says nothing about who the Hider is. */
+const GREET = ["Hi!", "Hey!", "Hello!", "Oh, hi!", "Yo!", "Hey there"];
+const TALK = ["Nice day", "Ha ha!", "Really?", "Mm-hm", "Same here", "No way!", "Busy today", "Love it", "Totally", "Hmm…"];
+const hash = (a, b, c) => (Math.imul(a + 1, 73856093) ^ Math.imul(b + 1, 19349663) ^ Math.imul(c + 1, 83492791)) >>> 0;
+/* chats[k][i] = {p: partner, n: ticks chatting, still} for runners within 2 cells of each other in frames k-1 and k */
+function chatsAt(k) {
+  if (G.chatCache[k]) return G.chatCache[k];
+  const out = [];
+  if (k > 0 && G.hist[k] && G.hist[k - 1]) {
+    const now = G.hist[k], prev = G.hist[k - 1], still = now.map((p, i) => p[0] === prev[i][0] && p[1] === prev[i][1]);
+    const dist = (f, i, j) => Math.hypot(f[i][0] - f[j][0], f[i][1] - f[j][1]);
+    const pairs = [];
+    for (let i = 0; i < now.length; i++) for (let j = i + 1; j < now.length; j++) {
+      const d = dist(now, i, j);
+      if (d > 0 && d <= 2 && dist(prev, i, j) <= 2) pairs.push([d, i, j]);
+    }
+    pairs.sort((a, b) => a[0] - b[0] || a[1] - b[1] || a[2] - b[2]);
+    const before = chatsAt(k - 1);
+    for (const [, i, j] of pairs) {
+      if (out[i] || out[j]) continue;
+      const n = before[i] && before[i].p === j ? before[i].n + 1 : 0;
+      out[i] = { p: j, n, still: still[i] && still[j] }; out[j] = { p: i, n, still: still[i] && still[j] };
+    }
+  }
+  return (G.chatCache[k] = out);
+}
+const angDiff = (a, b) => Math.atan2(Math.sin(b - a), Math.cos(b - a));
+function animate3d(now, k, at, dir, walking, f, reviewing) {
+  const n = G.st.positions.length, dt = Math.min(100, Math.max(0, now - (G.lastDraw || now)));
+  G.lastDraw = now;
+  const pos = Array.from({ length: n }, (_, i) => at(i));
+  const chats = chatsAt(k), start = reviewing ? G.frameTime : G.tickAt;
+  const gest = [], say = [];
+  let busy = false;
+  const turn = 1 - Math.exp(-dt / 110), blend = 1 - Math.exp(-dt / 140);
+  for (let i = 0; i < n; i++) {
+    if (G.drawn && G.drawn[i]) G.odo[i] += Math.hypot(pos[i][0] - G.drawn[i][0], pos[i][1] - G.drawn[i][1]);
+    const c = chats[i];
+    let want = dir[i];
+    if (c) {
+      const [px, py] = pos[c.p];
+      const lag = i < c.p ? 0 : 260;  // the partner answers a moment later
+      if (c.still) want = Math.atan2(px - pos[i][0], py - pos[i][1]);  // standing: face each other and gesture
+      if (c.still) gest[i] = { clip: c.n === 0 ? ((i + k) % 2 ? "interact-left" : "interact-right") : (hash(Math.min(i, c.p), Math.max(i, c.p), k) + i) % 2 ? "emote-yes" : "emote-no", at: start + 120 + lag };
+      const h = hash(i, c.p, k), dx = pos[i][0] - px;
+      const place = { side: Math.abs(dx) > .3 ? Math.sign(dx) : i < c.p ? -1 : 1, up: Math.abs(dx) <= .3 && i > c.p ? 1 : 0 };
+      if (c.n === 0) say[i] = { text: GREET[h % GREET.length], at: start + 120 + lag, ...place };
+      else if ((c.n + (i < c.p ? 0 : 1)) % 2 === 0) say[i] = { text: TALK[h % TALK.length], at: start + 200, ...place };
+      if (now - start < 2200) busy = true;
+    }
+    const d = angDiff(G.face[i], want);
+    G.face[i] = Math.abs(d) < 0.002 ? want : G.face[i] + d * turn;
+    const target = walking[i] && f < 1 ? 1 : 0;
+    G.walkW[i] += (target - G.walkW[i]) * blend;
+    if (Math.abs(target - G.walkW[i]) < 0.01) G.walkW[i] = target; else busy = true;
+    if (G.face[i] !== want) busy = true;
+  }
+  // a bubble stays up for its whole life, even after the next tick
+  G.speech = G.speech || [];
+  say.forEach((b, i) => { if (b && (!G.speech[i] || G.speech[i].k !== k)) G.speech[i] = { ...b, k }; });
+  G.speech.forEach((b, i) => { if (b && now - b.at > 1700) G.speech[i] = null; else if (b) busy = true; });
+  G.drawn = pos; G.drawnK = k; G.animBusy = busy;
+  return { face: G.face, gest, say: G.speech };
+}
+function bubbles(ctx, say, at, cs, now) {
+  say.forEach((b, i) => {
+    if (!b) return;
+    const t = now - b.at, life = 1700;
+    if (t < 0 || t > life) return;
+    const a = Math.min(1, t / 140, (life - t) / 260);
+    ctx.save(); ctx.globalAlpha = a;
+    ctx.font = `700 ${cs * .38}px system-ui`; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+    const w = ctx.measureText(b.text).width + cs * .36, h = cs * .56;
+    const [x, y] = at(i), head = (x + .5) * cs;
+    // beside the head, on the side away from the partner; stacked if both share a column
+    const cx = Math.min(ctx.canvas.width - G.scene.padX * cs - w / 2, Math.max(w / 2 - G.scene.padX * cs, head + b.side * (w / 2 - cs * .12)));
+    const top = (y - .55) * cs - b.up * (h + 3) - (1 - Math.min(1, t / 160)) * 6;
+    const tail = Math.max(cx - w / 2 + 8, Math.min(cx + w / 2 - 8, head));
+    ctx.fillStyle = "#fffdf6"; ctx.strokeStyle = "#1c1c22"; ctx.lineWidth = 1.5;
+    rr(ctx, cx - w / 2, top - h, w, h, h / 2); ctx.fill(); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(tail - 5, top - 1); ctx.lineTo(tail, top + 8); ctx.lineTo(tail + 5, top - 1); ctx.closePath(); ctx.fill();
+    ctx.fillStyle = "#1c1c22"; ctx.fillText(b.text, cx, top - h / 2 + .5);
+    ctx.restore();
+  });
 }
 
 function renderPanel(st) {
@@ -577,7 +725,7 @@ function renderPanel(st) {
     ? `<span class="chip" style="background:${slotColor(G.sel)}"></span> ${nameOf(G.sel)}${st.cleared.includes(G.sel) ? " (cleared)" : ""} · trail = last ${TRAIL} ticks`
     : "Select a runner to track or accuse. Select the ground to send a pulse.";
   $("pending").textContent = G.pending ? `Queued for next tick: ${G.pending.kind} ${G.pending.arg}` : "";
-  $("hint").textContent = replay ? "Recorded footage · Your live case is paused." : G.st.done?"Open Report to see the mission and your deductions.":"Space   Play / pause     ·     M   Sound     ·     Select a runner or the ground for actions";
+  $("hint").textContent = replay ? "Recorded footage · Your live case is paused." : G.st.done?"Open Report to see the mission and your deductions.":"Tap a runner or the ground, then an action below  ·  Space play / pause  ·  F full screen";
   const ol = $("events");
   ol.innerHTML = st.events.length ? "" : "<li class='muted'>No events yet</li>";
   st.events.forEach((e) => {
@@ -629,9 +777,9 @@ function animate(now){
       render();
     }
     const cinematic=fx.active() || now-G.revealAt<1700;
-    const moving=G.replaying||now-G.tickAt<G.tickDur || lastTick!==G.tickAt;
+    const moving=G.replaying||now-G.tickAt<G.tickDur || lastTick!==G.tickAt || G.animBusy;
     const ambient=G.playing&&!matchMedia("(prefers-reduced-motion: reduce)").matches;
-    if(now-lastFrame>=(cinematic||moving?32:85) && (cinematic||moving||ambient)){
+    if(now-lastFrame>=(cinematic||moving?14:85) && (cinematic||moving||ambient)){
       fx.advance(now);
       render();lastFrame=now;
       if(now-G.tickAt>=G.tickDur)lastTick=G.tickAt;

@@ -11,17 +11,26 @@ All GLBs and their matching texture maps are Kenney CC0 assets from [shorepine/k
 - City Commercial and City Roads provide buildings, parasols, lights, streets and paving.
 - Fantasy Town, Nature and Coaster provide the fountain, market stalls, sculpture, foliage, hedges and benches.
 - Car provides the taxi and van. Mini Characters provides the animated pedestrians.
+- Map themes (human playtest only, never used for training): Pirate and Watercraft (Pirate Harbor), Holiday (Winter Market), Graveyard (Haunted Graveyard), Castle with Fantasy Town (Castle Courtyard), and Space (Moon Base). Only the models each theme lists in plaza.js were downloaded, with their texture maps. Same upstream commit as above.
 - Three.js 0.180.0 and GLTFLoader are bundled in three.js under the included MIT license.
 
 There is no build step. Check play, pause, movement, pulses, tracking, accusations and restart after changes to the exported web game.
 
 ## Detective controls
 
-Select a name or open Notebook from a runner's menu. The three suspicion levels and personal notes are local to the case. Right-click a runner for a high suspicion mark. Pin up to three names and compare station visits in observed ticks. Predictions resolve on the next entry, including a return after leaving. No mission credit is known during play.
+Tap a runner to select it (Accuse, Track, or a pulse around it) or tap the ground to aim a pulse, then use the icon buttons under the map. The game keeps running; the action applies on the next tick. Full (F) switches to full-screen play: clock, map and action bar only. Keys: A accuse, T track, P push, L pull, Space play / pause. Select a name in the Notebook to inspect a runner. The three suspicion levels and personal notes are local to the case. Right-click a runner for a high suspicion mark. Pin up to three names and compare station visits in observed ticks. Predictions resolve on the next entry, including a return after leaving. No mission credit is known during play.
 
 Rewind pauses the simulation. Scrub the last 15 ticks, then choose Live to return to the current position. Press Play to resume. The final shot requires confirmation. After termination the report shows the actual route, credit ticks and investigation history. Replay shows the entire case. The timeline is indexed by frames, starting with the spawn frame. An action at tick t produces frame t+1.
 
 The local record awards 40 XP for catching the Hider or 20 for preventing escape at the deadline, plus 15 for a first-shot catch. Correct predictions add 5 each, up to 15 per case. Ranks advance at 100, 350 and 800 XP. Daily case uses the UTC date as a seed and four NPCs. Its first completion each day counts. The record lives in browser local storage.
+
+## Map themes (visual only)
+
+Choose Map in the settings card, or open `?map=city|harbor|winter|haunted|castle|space`. The choice is remembered in this browser and can be changed mid-case. Every theme dresses the same exported grid: the walls, the six station cells, spawns, rules and the trained Hider do not change. Only models, ground colours, lighting and station names differ. The station letters A–F keep their cells in every theme, for example the Fountain cell becomes the Watchtower in Pirate Harbor. Themes are for human playtests and play no part in training or evaluation.
+
+## Crowd animation (visual only)
+
+While playing, each move is animated over the whole tick interval, so runners walk without stop-and-go. Turning, the walk/idle blend and the walk cycle (driven by distance walked) are smoothed. Two runners within 2 cells of each other for two ticks in a row greet and chat with speech bubbles. If both stand still, they face each other, wave, then nod or shake their heads. All of this is computed in the page from the public positions of the recorded frames. It never calls the simulator or uses an RNG, so it does not change the game and says nothing about who the Hider is.
 
 ## Rule variant
 
