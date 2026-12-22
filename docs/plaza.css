@@ -1,0 +1,40 @@
+﻿:root:root {color-scheme:dark;--bg:#0d171e;--surface-1:#17252e;--surface-2:#223842;--border:#30424b;--accent:#87e0bf;--text-primary:#f5f4ed;--text-secondary:#afbdc4;--pulse:#6628da;--danger:#ff8680}
+body{background:radial-gradient(ellipse at 30% 40%,#203640,transparent 70%);min-height:100vh}
+.topbar{padding:14px 3vw;background:#0d171e}
+.brand{letter-spacing:.21em;font-size:17px}
+.brand span{font-size:11px;letter-spacing:.14em;margin-left:14px;color:var(--accent)}
+.layout{max-width:1440px;gap:24px;padding:18px 3vw;grid-template-columns:minmax(0,1fr) 315px}
+.board{min-width:0}
+.toolbar{margin-bottom:12px}
+button,select,input{min-height:40px;border-radius:9px}
+button.active{background:#213b3c;color:var(--accent)}
+#btnPlay,#ovBtn{background:var(--accent);color:#0d2727;font-weight:750;min-width:100px;order:-1}
+#btnSound{margin-left:auto}
+.canvas-wrap{padding:0;min-height:300px;display:grid;align-items:center;background:#0c141a;border:0;box-shadow:0 12px 38px #0003}
+canvas{max-height:calc(100dvh - 166px);border-radius:12px;object-fit:contain}
+.brief{padding:6px 4px 10px;color:var(--text-secondary)}
+small,.card h3{color:var(--accent);font-weight:700;font-size:11px;letter-spacing:.14em}
+h1{color:var(--text-primary);margin:5px 0;font-size:29px;letter-spacing:-.04em}
+.card{border-radius:13px;padding:15px}
+.hud{grid-template-columns:1.4fr repeat(4,1fr);gap:4px;padding:13px 10px}
+.stat .v{font-size:17px}
+.stat .k{font-size:10px;white-space:nowrap}
+.settings,.settings label{display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.settings label{width:100%;justify-content:start}
+.settings select,.settings input{margin-left:auto}
+a{color:var(--accent)}
+.sel{margin-top:9px}
+.pending:empty{display:none}
+.rules summary:after{content:"+";float:right}
+.rules[open] summary:after{content:"−"}
+#about{font-size:11px;line-height:1.6;background:none;border:0;padding:0 4px}
+.hint{text-align:center}
+@media(max-width:960px){
+.layout{grid-template-columns:minmax(0,1fr);padding:10px;gap:10px}
+.side{display:contents}.brief{display:none}.hud{order:-1}.side>.card:not(.hud){order:1}
+.canvas-wrap{min-height:0}
+canvas{max-height:calc(100dvh - 230px)}
+.toolbar{gap:5px;flex-wrap:wrap;font-size:12px}
+.toolbar button,#btnPlay{min-width:0;padding:5px 7px}
+.score{font-size:11px}.brand{font-size:14px}
+}

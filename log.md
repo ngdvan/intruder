@@ -456,3 +456,12 @@ RTX 3060 present but unused), numpy 2.3.0. Rules config hash `sha256:5e475417ad8
   Export of iter_00114: NumPy vs PyTorch max |logit diff| 2.38e-6 over 1880 obs; web controller vs passive EXTRACTED 1.00 / 1.00 / 0.99 at 3 / 5 / 11 runners (100 episodes each). Headless Edge phone + desktop tests: no page errors, autotest OK. pytest: 52 passed. preview3d test_plaza.py: 2 passed.
 - **Verdict / notes:** The extra 2M ticks did not give a clearly better Hider. The final Hider beats its own league Detector best (it is the D it trained against), but the fixed heuristic catches it far more often (0.785 at 7 dots), so it overfit to the learned Detector. Selection picked iter_00114 (~1.0M ticks); differences against the 500k final are within the CIs. The reference D is the final D, which favours Hiders it has not seen recently; treat the ranking as indicative only. No G1–G5 benchmark claim (mobile is a non-benchmark variant). docs/model/config.json now has SHA256 A8A557C7…CFDC, so the hash recorded in the preview3d entry above is stale; its tests still pass.
 - **Next:** If more training is wanted, add the heuristic Detector to the league opponents to stop overfitting to the learned D.
+
+## 2026-12-22 — 3D City Plaza becomes the only web game
+- **Goal:** Replace the 2D pixel-art play page with the 3D plaza (user request). The 2D version is removed, not kept as an option.
+- **Command:** moved `docs/preview3d/*` to `docs/`; removed `docs/play.js`, `docs/pixelart.js` and the old `docs/index.html`; fixed `../model`, `../py`, `../play.css`, `../sound.js` paths; asset version tag v=12. Then `cd docs && python -m pytest -q test_plaza.py`; Playwright (Edge, SwiftShader) `/?autotest` at 1400×1000 and 390×844.
+- **Config / seed / budget:** model unchanged (mobile_2500k iter_00114, docs/model/config.json SHA256 A8A557C7…CFDC); rules.json unchanged. Autotest seed 12345 with random legal Detector actions. No training budget.
+- **Machine:** Windows CPU, local `http.server`.
+- **Results:** test_plaza.py 2 passed. Autotest OK at both viewports (EXTRACTED t=70 desktop, EXTRACTED t=90 phone; random-action Detector, not a performance measure). No page or console errors.
+- **Verdict / notes:** The live game now uses the plaza rule variant: a last wrong guess ends the case as OUT_OF_GUESSES (escape-loss payoff). Exported simulator, training and benchmark unchanged.
+- **Next:** none.

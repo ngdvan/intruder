@@ -1,0 +1,5 @@
+{
+  "lose_on_last_miss": true,
+  "rewind_ticks": 15,
+  "pin_limit": 3
+}

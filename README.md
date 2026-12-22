@@ -11,9 +11,10 @@ pulses and tracking.
 The web version runs the exact Python simulator in the browser with [Pyodide](https://pyodide.org); the Hider network
 is a NumPy port of the PyTorch policy, verified against it by `anomaly/scripts/export_web.py`.
 
-Pixel art (runners, plaza, hedge planters, the six station landmarks) is original and generated in code in
-[docs/pixelart.js](docs/pixelart.js); sound (footsteps, music that speeds up as the clock runs down, effects) is
-synthesized with the Web Audio API in [docs/sound.js](docs/sound.js). Both are released as CC0.
+The game is a 3D city plaza rendered with Three.js ([docs/game.js](docs/game.js), [docs/plaza.js](docs/plaza.js)), using
+Kenney CC0 models (sources in [docs/README.md](docs/README.md)). In this plaza variant your last wrong guess ends the case
+([docs/plaza_game.py](docs/plaza_game.py)). Sound (footsteps, music that speeds up as the clock runs down, effects) is
+synthesized with the Web Audio API in [docs/sound.js](docs/sound.js), released as CC0.
 
 Current web opponent: the **mobile** variant (`anomaly/configs/mobile.yaml`). It is a 10×18 portrait plaza for phone screens, with
 2–10 NPCs plus the Hider (trained on every crowd size) and guesses = 30% of the runners (rounded up). The Detector has push/pull

@@ -6,16 +6,38 @@
 <title>ANOMALY — find the intruder</title>
 <meta name="description" content="Play the Detector against a reinforcement-learning Hider: one of the runners has a secret mission. Find it before it escapes.">
 <link rel="icon" href="data:,">
-<link rel="stylesheet" href="play.css?v=11">
+<link rel="stylesheet" href="play.css?v=12"><link rel="stylesheet" href="plaza.css?v=12">
+<link rel="stylesheet" href="casebook.css?v=12">
 </head>
 <body>
 <header class="topbar">
-  <div class="brand">ANOMALY <span class="muted">· find the intruder</span></div>
+  <div class="brand">ANOMALY <span class="muted">/ &nbsp; CITY PLAZA</span></div>
   <div class="spacer"></div>
   <div class="score" id="score" title="Your record against the trained Hider (this browser only)"></div>
 </header>
 
 <main class="layout">
+  <aside class="casebook">
+    <section class="card">
+      <div class="row"><h3>Notebook</h3><span id="pinCount"></span></div>
+      <div id="roster"></div>
+      <div id="inspector" hidden>
+        <div class="row"><strong id="person"></strong><button id="pin">Pin</button></div>
+        <div id="marks" class="row" aria-label="Suspicion level">
+          <button data-mark="High">High</button><button data-mark="Watch">Watch</button>
+          <button data-mark="Low">Low</button><button data-mark="">Clear</button>
+        </div>
+        <p id="visits"></p>
+        <textarea id="note" placeholder="Your notes…" maxlength="220" aria-label="Personal notes"></textarea>
+        <label for="forecast">Predict the next arrival</label>
+        <div class="row"><select id="forecast"></select><button id="predict">Predict</button></div>
+        <div id="forecastStatus"></div>
+      </div>
+      <p id="pickHint">Select a runner to mark suspicion, take notes or predict their next stop.</p>
+    </section>
+    <section class="card"><h3>Pinned suspects</h3><div id="pins"></div></section>
+    <section class="card"><h3>Detective record</h3><div id="career"></div></section>
+  </aside>
   <section class="board">
     <div class="toolbar">
       <button id="btnNew" title="New game (N)">New game</button>
@@ -28,19 +50,12 @@
           <option value="2">2 ticks/s (real time)</option><option value="4">4 ticks/s</option>
         </select>
       </label>
-      <label class="field">Crowd
-        <select id="crowd" title="Number of scripted crowd runners (plus 1 Hider)">
-          <option value="2">2 NPCs</option><option value="3">3 NPCs</option><option value="4" selected>4 NPCs</option>
-          <option value="5">5 NPCs</option><option value="6">6 NPCs</option><option value="7">7 NPCs</option>
-          <option value="8">8 NPCs</option><option value="9">9 NPCs</option><option value="10">10 NPCs</option>
-        </select> + Hider
-      </label>
-      <label class="field">Seed <input id="seed" type="number" min="0" step="1" style="width:7em"></label>
-      <label class="field small" title="Shows the Hider during play. The game is then not counted in your score.">
-        <input type="checkbox" id="practice"> Practice: show Hider</label>
     </div>
+    <div class="row strip"><strong id="clock">Preparing…</strong><button id="night">Night view</button></div>
+    <progress id="timeLeft" aria-label="Time remaining" max="1" value="1"></progress>
     <div class="canvas-wrap">
       <canvas id="arena" width="600" height="1080" aria-label="Game board"></canvas>
+      <div id="banner" role="status" hidden></div>
       <div id="menu" class="menu" role="menu" hidden></div>
       <div id="overlay" class="overlay">
         <div class="overlay-card">
@@ -50,11 +65,18 @@
         </div>
       </div>
     </div>
+    <div class="row transport">
+      <button id="rewind" disabled>↶ 15 ticks</button>
+      <button id="reviewPlay" hidden>▶ Review</button>
+      <input id="timeline" type="range" min="0" max="0" value="0" disabled aria-label="Surveillance history">
+      <button id="live" hidden>Live</button>
+      <button id="report" hidden>Report</button>
+    </div>
     <p class="hint" id="hint">Click a runner or the ground: a menu shows every action. Space = play / pause.</p>
   </section>
 
   <aside class="side">
-    <div class="card hud">
+    <div class="brief"><small>DETECTOR &nbsp; / &nbsp; 01</small><h1>Find the intruder</h1>Watch for a runner who stops at three different landmarks before escaping.</div><div class="card hud">
       <div class="stat"><span class="k">Tick</span><span class="v" id="hTick">–</span></div>
       <div class="stat"><span class="k">Guesses</span><span class="v" id="hGuess">–</span></div>
       <div class="stat"><span class="k">Pulses</span><span class="v" id="hCharge">–</span></div>
@@ -63,24 +85,24 @@
     </div>
 
     <div class="card">
-      <h3>Your move</h3>
+      <h3>Investigation</h3>
       <div class="sel" id="selInfo">Click a runner (or empty ground) to see what you can do.</div>
       <div class="pending" id="pending"></div>
     </div>
 
     <div class="card">
-      <h3>Events</h3>
+      <h3>Activity log</h3>
       <ol id="events" class="events"></ol>
     </div>
 
-    <details class="card rules" open>
+    <details class="card rules">
       <summary><h3>How to play</h3></summary>
       <p><span id="nDots">5</span> runners move around the plaza. <span id="nNpc">4</span> are scripted crowd members. <b>One is the Hider</b>, a trained
         reinforcement-learning agent with a secret mission: visit 3 of the 6 stations (<span id="stationList">Fountain, Café, …</span>) in a secret order,
         standing on each for <span id="dwellN">3</span> ticks. Then it must survive <span id="extractN">15</span> more ticks to escape.<span class="muted" id="crowdNote"></span></p>
       <ul>
         <li><b>Accuse</b> (<span id="nGuess">2 guesses</span> = 30% of the runners, rounded up): right = you win at once;
-          wrong = that runner is cleared and the guess is used up. Guessing at random wins about <span id="chance">40</span>%.</li>
+          wrong = that runner is cleared and the guess is used up. Your last wrong guess ends the case immediately. Guessing at random wins about <span id="chance">40</span>%.</li>
         <li><b>Push / Pull pulse</b> (3 charges, 8-tick cooldown): every runner within <span id="pulseR">3</span> cells of the tile centre is shoved
           away from it (push) or toward it (pull) for one tick. Crowd runners then flinch for a few ticks. A pulse also
           knocks a runner off a station, so the Hider has to restart that station's 3-tick count.</li>
@@ -89,16 +111,35 @@
       </ul>
       <p class="muted">Click a runner for Accuse / Track / Push / Pull; click empty ground for Push / Pull there. The game pauses
         while the menu is open, and your action happens on the next tick. Space = play / pause, M = sound.
-        The music speeds up as the clock runs down; it only knows the time, never where the Hider is.</p>
+        Rewind reviews the last 15 ticks without undoing actions. Predict the next station a runner enters. Leaving and returning counts. Right-click a runner to mark high suspicion. The music speeds up as the clock runs down; it only knows the time, never where the Hider is.</p>
     </details>
 
-    <div class="card muted small" id="about"></div>
+    <div class="card settings"><button id="daily" title="Same seed and five runners all day. First completed case counts, resets at midnight UTC.">Daily case</button>      <label class="field">Crowd
+        <select id="crowd" title="Number of scripted crowd runners (plus 1 Hider)">
+          <option value="2">2 NPCs</option><option value="3">3 NPCs</option><option value="4" selected>4 NPCs</option>
+          <option value="5">5 NPCs</option><option value="6">6 NPCs</option><option value="7">7 NPCs</option>
+          <option value="8">8 NPCs</option><option value="9">9 NPCs</option><option value="10">10 NPCs</option>
+        </select> + Hider
+      </label>
+      <label class="field">Seed <input id="seed" type="number" min="0" step="1" style="width:7em"></label>
+      
+</div><div class="card muted small" id="about"></div>
   </aside>
 </main>
+<dialog id="confirmLast">
+  <small>FINAL GUESS</small><h2 id="confirmName"></h2>
+  <p>A wrong accusation ends this case immediately.</p>
+  <form method="dialog" class="row"><button value="cancel" autofocus>Keep watching</button><button value="fire" class="danger">Fire last shot</button></form>
+</dialog>
+<dialog id="dossier">
+  <small>INTELLIGENCE REPORT</small><h2 id="verdict"></h2>
+  <div id="findings"></div>
+  <div class="row"><button id="replay">Watch replay</button><button id="again">Next case</button></div>
+</dialog>
 
 <script src="https://cdn.jsdelivr.net/pyodide/v0.26.4/full/pyodide.js"></script>
-<script src="pixelart.js?v=11"></script>
-<script src="sound.js?v=11"></script>
-<script src="play.js?v=11"></script>
+
+<script src="sound.js?v=12"></script>
+<script type="module" src="game.js?v=12"></script>
 </body>
 </html>

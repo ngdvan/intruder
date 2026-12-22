@@ -1,0 +1,72 @@
+
+.layout{grid-template-columns:270px minmax(0,1fr) 304px;gap:16px;max-width:1270px;padding:14px 2vw}
+.casebook,.side{display:flex;flex-direction:column;gap:12px}
+.casebook{min-width:0}
+.casebook p,#pins,#career,#forecastStatus,.casebook label{font-size:13px;color:var(--text-secondary);margin:10px 0 0;overflow-wrap:anywhere}
+.row{display:flex;align-items:center;justify-content:space-between;gap:6px}
+button,select{font-size:13px;padding:6px 9px}
+.toolbar{gap:5px;justify-content:center}
+#btnPlay{min-width:76px}
+#btnSound{margin-left:0}
+.toolbar .field{font-size:0;gap:0}
+.toolbar select{width:85px}
+.strip{padding:0 6px 9px}
+#clock{font-size:14px;font-variant-numeric:tabular-nums}
+.strip button,.transport button{min-height:34px}
+.canvas-wrap{overflow:hidden;background:linear-gradient(110deg,#13252d,#071016);border:1px solid var(--border)}
+canvas{max-height:calc(100dvh - 255px)}
+.transport{margin-top:9px}
+#timeline{min-width:42px;flex:1;accent-color:var(--accent);cursor:pointer}
+#roster{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
+#roster button{flex:1;min-width:63px;border-bottom:3px solid var(--mark,var(--border))}
+#inspector{margin-top:14px;border-top:1px solid var(--border);padding-top:12px}
+#inspector .row{margin-top:8px}
+#marks button{border-bottom:3px solid var(--mark,var(--border));flex:1;padding:4px}
+[data-mark=High]{--mark:#ff6874}
+[data-mark=Watch]{--mark:#ffb64b}
+[data-mark=Low]{--mark:#45d6ad}
+button[aria-pressed=true]{background:#354f5b;color:white}
+textarea{width:100%;min-height:52px;background:#0d1921;padding:8px;border:1px solid var(--border);border-radius:7px;color:inherit;resize:vertical;font:inherit;margin-top:8px}
+#pins button{width:100%;text-align:left;margin-top:6px;overflow-wrap:anywhere}
+#forecast{flex:1;min-width:0}
+#predict,#again,#replay{background:var(--accent);color:#0c2127;font-weight:650}
+#pinCount{font-size:12px;color:var(--text-secondary)}
+progress{display:block;width:100%;accent-color:var(--accent);height:9px;margin:8px 0}
+#daily{width:100%;color:var(--accent)}
+#banner{position:absolute;top:4%;left:50%;transform:translateX(-50%);max-width:94%;width:max-content;border-radius:9px;background:#101e2eef;border:1px solid #78dfc0;padding:9px 13px;font-weight:650;pointer-events:none}
+body[data-alert=amber]{--warning:#ffbe54}
+body[data-alert=red]{--warning:#ff5967}
+#clock,#hGuess{color:var(--warning,var(--accent))}
+body:not([data-alert=normal]) .canvas-wrap{border-color:var(--warning,var(--border));box-shadow:0 0 22px color-mix(in srgb,var(--warning,#000) 23%,transparent)}
+dialog{color:inherit;background:var(--surface-1);border:1px solid #3b5664;border-radius:18px;width:min(410px,94vw);padding:24px;max-height:90dvh}
+dialog::backdrop{background:#05111dbb;backdrop-filter:blur(5px)}
+dialog h2{margin:6px 0}
+dialog h3{margin:12px 0 4px;font-size:15px}
+dialog .log{max-height:150px;overflow:auto;color:var(--text-secondary);font-size:13px}
+dialog .row button{flex:1}
+.success{color:var(--accent)}
+#confirmLast small{color:#ffbe54}
+@media(max-width:1080px){
+.layout{grid-template-columns:minmax(0,1fr) 285px}
+.board{grid-column:1;grid-row:1}.casebook{grid-column:2;grid-row:1}.side{grid-column:1/-1;display:grid;grid-template-columns:1fr 1fr}
+.hud{grid-column:1/-1;grid-row:1}
+}
+@media(max-width:810px){
+.layout{display:flex;flex-direction:column;gap:10px;padding:9px}
+.side{display:contents}.hud{order:-2}.board{order:-1}
+.brief,.hint{display:none}
+canvas{max-height:calc(100dvh - 292px)}
+.toolbar{margin-bottom:5px}
+.toolbar button,.toolbar select,.transport button{font-size:12px;padding:4px 6px;min-height:36px}
+#btnPlay{min-width:60px}.toolbar select{width:64px}
+.strip{padding-bottom:5px}.transport{margin-top:4px}
+#clock{font-size:12px}.casebook .card{padding:12px}
+.menu{max-height:100%;overflow:auto}
+}
+#timeLeft{margin:0 0 6px;height:5px;accent-color:var(--warning,var(--accent))}
+#hGuess::after{content:attr(data-rounds);margin-left:4px;letter-spacing:1px;vertical-align:2px;font-size:9px}
+#marks button[data-mark=""][aria-pressed=true]{background:var(--surface-1)}
+#visits,#pins{max-height:150px;overflow:auto}
+#forecastStatus:empty{display:none}
+@media(max-width:480px){.transport{gap:3px}.transport button{padding-inline:5px}#timeline{min-width:32px;padding:0}}
+
