@@ -1,6 +1,6 @@
 # City Plaza (live web game)
 
-Serve this directory with `python -m http.server 18761 --bind 127.0.0.1 --directory docs` from the repository root. Open http://127.0.0.1:18761/ (append `?autotest` for a scripted smoke game). WebGL 2 and internet access for Pyodide and NumPy are required.
+Run `python -m anomaly.cli playtest` in anomaly/ (serves this directory on http://127.0.0.1:8765/ and saves playtest logs), or serve it statically with `python -m http.server 18761 --bind 127.0.0.1 --directory docs` from the repository root and open http://127.0.0.1:18761/ (append `?autotest` or `?role=hider&autotest` for a scripted smoke game). WebGL 2 and internet access for Pyodide and NumPy are required.
 
 The game uses the export's model/ and py/, plus sound.js and play.css (base CSS). The scene is cached after loading. A separate animated crowd pass keeps runners visible over stations. The camera projects the ground to the cell grid used by pointer input. No private practice view is available here.
 
@@ -34,5 +34,12 @@ While playing, each move is animated over the whole tick interval, so runners wa
 
 ## Rule variant
 
-The game loads rules.json and plaza_game.py alongside the exported Python package. A final miss terminates before movement as OUT_OF_GUESSES, with the same loss payoff as an escape. This variant does not affect the exported base simulator, training, or benchmark. Run `python -m pytest -q test_plaza.py` here to test the variant with the current export.
+The game loads rules.json and plaza_game.py alongside the exported Python package. A final miss terminates before movement as OUT_OF_GUESSES, with the same loss payoff as an escape. plaza_game.py turns it on through the simulator flag `detector.last_miss_ends` (off in every training/benchmark config except `configs/mobile_plaza.yaml`, which trains the AI Detector under the same rule). Run `python -m pytest -q test_plaza.py` here to test the variant with the current export.
 
+## Playing the Hider
+
+Choose Hider in the role menu (or open `?role=hider`). You control one runner (gold ring, "YOU"); the mission card shows your three stations in order, and the next one is highlighted on the map. Tap a cell to walk there (shortest path, one step per tick), or use the arrows / WASD, QEZC for diagonals and S or the Stay button to wait. Stand on a station for 3 ticks to credit it, then survive 5 more ticks to escape. The trained AI Detector (model/detector.npz) acts on public observations only, the same ones a human Detector sees. You win by escaping or when the Detector's last guess misses; if the clock runs out before you escape, the Detector wins.
+
+## Playtest logs
+
+Each case is recorded by playlog.js (schema `anomaly.playlog/1`): setup (seed, crowd, rules, models, geometry), every tick (your action, the AI action, public positions, events, and in Hider mode your own mission state), UI inputs with timestamps, and the result with the revelation. The browser keeps the last 40 cases in local storage (Settings → Download logs as .jsonl, or Clear). Started with `python -m anomaly.cli playtest`, the page also posts each case to the local server, which writes `anomaly/runs/playtests/logs/` and a replay under `replays/` for the web/ viewer. A case left mid-game is saved as abandoned. `python -m anomaly.cli playtests [files.jsonl]` prints a table and writes summary.csv. Enter a tester name in Settings to tag cases. Logs are for observing human play only.

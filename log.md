@@ -465,3 +465,32 @@ RTX 3060 present but unused), numpy 2.3.0. Rules config hash `sha256:5e475417ad8
 - **Results:** test_plaza.py 2 passed. Autotest OK at both viewports (EXTRACTED t=70 desktop, EXTRACTED t=90 phone; random-action Detector, not a performance measure). No page or console errors.
 - **Verdict / notes:** The live game now uses the plaza rule variant: a last wrong guess ends the case as OUT_OF_GUESSES (escape-loss payoff). Exported simulator, training and benchmark unchanged.
 - **Next:** none.
+
+## 2026-12-22 — Rule flag `detector.last_miss_ends` + config mobile_plaza.yaml
+- **Goal:** Let training use the web game's plaza rule (a wrong last guess ends the case as OUT_OF_GUESSES, Hider wins with the escape payoff), so an AI Detector can be trained for the new "play as Hider" role.
+- **Command:** code change in `env/world.py` (flag, default off), `configs/mobile_plaza.yaml` (`inherit: mobile.yaml`, `detector.last_miss_ends: true`, `train.mode: pure`, eval every 250k). docs/plaza_game.py now sets the flag instead of overriding the step. Tests: `tests/test_plaza_rule.py` (4), `tests/test_playtest.py` (7).
+- **Config / seed / budget:** mobile_plaza.yaml sha256:9408c24b8354fa2f. default.yaml / mobile.yaml unchanged (flag absent = off; test checks mobile.yaml keeps it off).
+- **Verdict / notes:** Non-benchmark web variant; no G1–G5 claim. Also added `train --freeze {hider,detector}` (frozen role gets no PPO update; resume only from a checkpoint with the same freeze set) and `P_out_of_guesses` in evaluation output.
+
+## 2026-12-22 — Detector best response vs frozen web Hider (mobile_plaza_dbr_1m)
+- **Goal:** Train an AI Detector for the web game's Hider role, against the current web Hider (mobile_2500k iter_00114), under the plaza rule.
+- **Command:** `python -m anomaly.cli train --config configs/mobile_plaza.yaml --steps 1000000 --seed 11 --run mobile_plaza_dbr_1m --init runs/mobile_2500k/checkpoints/iter_00114.pt --freeze hider --i-chose-this-budget` (budget chosen by the user: 1M ticks). Evaluation: `python -m anomaly.cli evaluate --config configs/mobile_plaza.yaml --hider H --detector D --episodes 1000 --seed 10000 --workers 6 --run eval_mobile_plaza_dbr` for each pair below.
+- **Config / seed / budget:** mobile_plaza.yaml sha256:9408c24b8354fa2f, seed 11, 1,004,544 ticks (pure self-play vs frozen Hider, N=36 envs × L=256). Both nets initialized from iter_00114 (weights only). Eval seeds 10000–10999 (validation), 1000 episodes per cell, crowd sizes 3–11 per config, stochastic policies.
+- **Machine:** Windows, CPU training (`device: cpu`), 3,943.5 s wall, ~255 ticks/s.
+- **Results (rate, 95% CI; H = iter_00114 Hider, D_old = iter_00114 Detector, D_new = mobile_plaza_dbr_1m final):**
+
+| Hider | Detector | DETECTED | OUT_OF_GUESSES (Hider wins) | EXTRACTED | Hider payoff |
+|---|---|---|---|---|---|
+| H | D_new | 0.895 [0.874, 0.913] | 0.105 [0.087, 0.126] | 0.000 | -0.790 [-0.826, -0.752] |
+| H | D_old | 0.540 [0.509, 0.571] | 0.460 [0.429, 0.491] | 0.000 | -0.080 [-0.142, -0.020] |
+| greedy | D_new | 0.256 [0.230, 0.284] | 0.744 [0.716, 0.770] | 0.000 | +0.488 [0.432, 0.540] |
+| greedy | D_old | 0.419 [0.389, 0.450] | 0.581 [0.550, 0.611] | 0.000 | +0.162 [0.098, 0.224] |
+| mixed | D_new | 0.457 [0.426, 0.488] | 0.543 [0.512, 0.574] | 0.000 | +0.086 [0.024, 0.144] |
+| mixed | D_old | 0.439 [0.409, 0.470] | 0.561 [0.530, 0.591] | 0.000 | +0.122 [0.064, 0.182] |
+| npc_clone | D_new | 0.386 [0.356, 0.417] | 0.614 [0.583, 0.644] | 0.000 | +0.228 [0.166, 0.286] |
+| npc_clone | D_old | 0.437 [0.407, 0.468] | 0.563 [0.532, 0.593] | 0.000 | +0.126 [0.066, 0.188] |
+| H | heuristic | 0.573 [0.542, 0.603] | 0.385 [0.355, 0.416] | 0.042 [0.031, 0.056] | -0.146 [-0.206, -0.086] |
+
+  Training rollouts: detected rate 0.50 (it 1) → 0.79 (it 15) → end-of-run eval H_vs_D 0.73 / 0.94 / 0.87 at 3 / 7 / 11 dots (100 episodes each, in final_eval.json). Under this rule no Hider extracts against either learned Detector: the Detector always spends its guesses before the escape, so the case ends DETECTED or OUT_OF_GUESSES.
+- **Verdict / notes:** Strong best response to the one Hider it trained against (0.54 → 0.90 detected), but it overfit: against the scripted greedy Hider it is clearly worse than D_old (0.26 vs 0.42, CIs disjoint), and no better against mixed / npc_clone. A human Hider who does not move like iter_00114 is likely to beat D_new more often than D_old. Non-benchmark variant, no G1–G5 claim.
+- **Next:** Choose the web opponent (D_new vs D_old), or train against a pool (frozen H + greedy/mixed/npc_clone hiders) to get a robust Detector.

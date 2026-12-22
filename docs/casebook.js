@@ -157,5 +157,7 @@ export function createNotebook(G, name, select, notify) {
     }
     return {won,title};
   }
-  return {reset,observe,update,finish,mark,color:i=>["#ff405c","#ffa61c","#18aa89"][names.indexOf(notes[i].mark)]};
+  // play log: the human's notebook at the end of the case (marks, pins, notes, predictions and their history)
+  const snapshot=()=>({notes:notes.map(({mark,pin,text,visits,prediction})=>({mark,pin,text,visits,prediction})),history:log.slice()});
+  return {reset,observe,update,finish,mark,snapshot,color:i=>["#ff405c","#ffa61c","#18aa89"][names.indexOf(notes[i].mark)]};
 }

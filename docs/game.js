@@ -2,8 +2,9 @@ import * as audio from "./audio.js?v=15";
 import {career,createNotebook} from "./casebook.js?v=15";
 import {createPlaza,stationTitle,THEMES} from "./plaza.js?v=15";
 import * as fx from "./effects.js?v=15";
-/* ANOMALY play page: human Detector vs trained RL Hider. The simulator runs in Pyodide (same Python rules as
-   training); the Hider network runs in NumPy from exported weights. */
+import * as plog from "./playlog.js?v=16";
+/* ANOMALY play page. Play as the Detector against the trained RL Hider, or as the Hider against the trained Detector.
+   The simulator runs in Pyodide (same Python rules as training); both networks run in NumPy from exported weights. */
 "use strict";
 
 const $ = (id) => document.getElementById(id);
@@ -39,16 +40,26 @@ async function boot() {
     py.globals.set("variant",JSON.stringify(G.options));
     const cfgText = await (await fetch("model/config.json")).text();
     const weights = new Uint8Array(await (await fetch("model/hider.npz")).arrayBuffer());
+    // AI Detector for "play as Hider" (optional: older exports have none)
+    const detW = meta.detector ? new Uint8Array(await (await fetch("model/detector.npz")).arrayBuffer()) : null;
     py.globals.set("cfg_text", cfgText);
     py.globals.set("weights_js", weights);
+    py.globals.set("det_js", detW);
     await py.runPythonAsync(`
 import sys, json
 sys.path.insert(0, "/home/pyodide")
 from plaza_game import PlazaGame
-game = PlazaGame(json.loads(cfg_text), weights_js.to_py().tobytes(), json.loads(variant))
+game = PlazaGame(json.loads(cfg_text), weights_js.to_py().tobytes(), json.loads(variant),
+                 det_js.to_py().tobytes() if det_js is not None else None)
 `);
     G.py = py;
     G.game = py.globals.get("game");
+    G.meta = meta;
+    G.canHide = !!meta.detector;
+    $("role").querySelector("option[value=hider]").disabled = !G.canHide;
+    $("role").value = savedRole();
+    $("tester").value = plog.tester();
+    plog.probeServer().then(logStatus);
     G.nNpc = savedCrowd();
     $("crowd").value = String(G.nNpc);
     G.geo = JSON.parse(G.game.configure(G.nNpc));
@@ -75,8 +86,11 @@ game = PlazaGame(json.loads(cfg_text), weights_js.to_py().tobytes(), json.loads(
     G.fit=fit;
     fit();
     window.addEventListener("resize",fit);
+    const dm = meta.detector;
     $("about").innerHTML = `Hider: PPO + league self-play, ${meta.ticks.toLocaleString()} training ticks, ` +
       `${meta.params.toLocaleString()} weights (NumPy port verified against PyTorch, max logit diff ${meta.verify_max_logit_diff.toExponential(1)}). ` +
+      (dm ? `Detector: ${dm.frozen && dm.frozen.includes("hider") ? "best response to this Hider" : "league self-play"}, ` +
+            `${dm.ticks.toLocaleString()} training ticks, ${dm.params.toLocaleString()} weights (max prob diff ${dm.verify_max_prob_diff.toExponential(1)}). ` : "") +
       `Plaza variant · Your last incorrect guess ends the case. ` +
       `3D assets by <a href="https://kenney.nl">Kenney</a> (CC0). ` +
       `<a href="https://github.com/ngdvan/intruder">Source</a>.`;
@@ -137,7 +151,43 @@ async function switchTheme(id) {
   render();
   if (resume && G.st && !G.st.done) play();
 }
-$("map").onchange = () => switchTheme($("map").value);
+$("map").onchange = () => { plog.input("map", { map: $("map").value }, G.st && G.st.t); switchTheme($("map").value); };
+
+/* Role: which side the human plays. ?role=hider in the URL picks it for playtests. */
+function savedRole() {
+  const url = new URLSearchParams(location.search).get("role");
+  let r = url;
+  if (!r) try { r = localStorage.getItem("anomaly_role"); } catch (e) { /* storage unavailable */ }
+  return r === "hider" && G.canHide ? "hider" : "detector";
+}
+const hiderMode = () => G.role === "hider";
+$("role").onchange = () => {
+  try { localStorage.setItem("anomaly_role", $("role").value); } catch (e) { /* storage unavailable */ }
+  plog.input("role", { role: $("role").value });
+  newGame();
+};
+function logStatus() {
+  const n = plog.stored().length;
+  $("logStatus").textContent = (plog.serverMode() ? "Playtest server: every case is saved to anomaly/runs/playtests/. " : "") +
+    `${n} ${n === 1 ? "case" : "cases"} kept in this browser.`;
+}
+$("tester").onchange = () => { plog.setTester($("tester").value.trim()); logStatus(); };
+$("logDl").onclick = () => { const n = plog.download(); notify(n ? `Downloaded ${n} play logs` : "No play logs yet"); };
+$("logClear").onclick = () => { if (confirm("Delete the play logs kept in this browser?")) { plog.clear(); logStatus(); } };
+
+/* Playlog setup block: everything needed to understand (and replay) a case. */
+function logSetup(seed) {
+  const g = G.geo;
+  return {
+    page: "v16", role: G.role, map: G.theme, n_npc: G.nNpc, n_dots: G.st.positions.length, seed, daily: G.daily,
+    rules: { ...g.rules, variant: G.options },
+    models: { hider: { checkpoint: G.meta.checkpoint, ticks: G.meta.ticks, iteration: G.meta.iteration },
+              detector: G.meta.detector ? { checkpoint: G.meta.detector.checkpoint, ticks: G.meta.detector.ticks, iteration: G.meta.detector.iteration } : null },
+    geometry: { width: g.width, height: g.height, walls: g.walls, stations: g.stations, pulse_centers: g.pulse_centers, pulse_radius: g.pulse_radius },
+    ui: { speed: +$("speed").value, night: !!G.night, full: document.body.classList.contains("full") },
+    initial: { positions: G.st.positions, me: G.st.me || null },
+  };
+}
 
 function describeCrowd() {
   const n = G.nNpc;
@@ -189,18 +239,23 @@ function newGame(daily=false) {
     $("seed").dataset.auto="1";
   }
   G.seed=seed;
+  G.role = $("role").value === "hider" && G.canHide ? "hider" : "detector";
+  document.body.dataset.role = G.role;
+  G.game.set_role(G.role);
   G.st = JSON.parse(G.game.new(seed));
   G.frames=[G.st];
   G.hist = [G.st.positions];
   G.prev = G.st.positions; G.tickAt = 0; G.tickDur = 1;
   G.dir = G.st.positions.map((_, i) => (i % 3 - 1)*.5); G.moving = G.st.positions.map(() => false);
   G.face = G.dir.slice(); G.walkW = G.dir.map(() => 0); G.odo = G.dir.map(() => 0); G.drawn = null; G.chatCache = []; G.lastDraw = 0; G.speech = [];
-  G.sel = -1; G.pending = null;
-  G.target=-1; G.hoverPulse=false;
+  G.sel = hiderMode() ? G.st.me.slot : -1; G.pending = null;
+  G.target=-1; G.hoverPulse=false; G.goal=null; G.step=null;
+  plog.start(logSetup(seed));
   G.scored = true;
   book.reset();
   timeline();
   if(G.daily)notify("Daily case · "+G.daily+" UTC");
+  else if(hiderMode())notify("You are "+nameOf(G.st.me.slot)+" · mission: "+G.st.me.mission.map(stationTitle).join(" → "),3200);
   $("overlay").hidden = true;
   $("btnPlay").disabled = $("btnStep").disabled = $("aPlay").disabled = false;
   G.audioStarted = false;
@@ -212,11 +267,22 @@ function tick() {
   if (!G.st || G.st.done || G.cursor!=null || fx.aiming()) return;
   const act = G.pending || { kind: "observe", arg: -1 };
   G.pending = null;
-  const before = G.st.positions, nEvents = G.st.events.length;
-  G.st = JSON.parse(G.game.step(act.kind, act.arg));
+  const before = G.st.positions, nEvents = G.st.events.length, t = G.st.t;
+  let human;
+  if (hiderMode()) {
+    const m = nextMove();
+    human = { move: m, goal: G.goal, keyed: G.step != null };
+    G.step = null;
+    G.st = JSON.parse(G.game.move(m));
+  } else {
+    human = { kind: act.kind, arg: act.arg };
+    G.st = JSON.parse(G.game.step(act.kind, act.arg));
+  }
+  plog.tick({ t, human, ai: G.st.ai || null, positions: G.st.positions, events: G.st.events.slice(nEvents),
+              me: G.st.me ? { progress: G.st.me.progress, dwell: G.st.me.dwell, extract_left: G.st.me.extract_left } : undefined });
   G.hist.push(G.st.positions);
   G.frames.push(G.st);
-  if(!G.st.done || !["DETECTED","OUT_OF_GUESSES"].includes(G.st.reveal.outcome)) book.observe(before);
+  if(!hiderMode() && (!G.st.done || !["DETECTED","OUT_OF_GUESSES"].includes(G.st.reveal.outcome))) book.observe(before);
   book.update();
   timeline();
   G.prev = G.drawn && G.drawnK === G.frames.length - 2 && G.drawn.length === before.length ? G.drawn : before;
@@ -234,6 +300,7 @@ function tick() {
   SND.steps(G.st.positions.map(([x], i) => [x, i]).filter((_, i) => G.moving[i]), G.geo.width, G.tickDur / 1000);
   G.st.events.slice(nEvents).forEach((e) => SND.event(e));
   if (G.st.done) { stop(); finish(); }
+  else if (hiderMode()) announceAI(G.st.events.slice(nEvents));
   else if (act.kind==="accuse") notify(nameOf(act.arg)+" cleared · "+G.st.guesses+" left");
   render();
 }
@@ -244,10 +311,11 @@ function play() {
   SND.setState(G.st.t,G.geo.rules.horizon,G.st.guesses,G.geo.rules.guesses);
   audio.pressure(G.st.guesses===1);
   G.playing = true; $("btnPlay").textContent = "❚❚ Pause"; playIcon(); SND.setPaused(false);
+  plog.input("play", {}, G.st.t);
   const loop = () => { if (!G.playing) return; tick(); if (G.playing) G.timer = setTimeout(loop, 1000 / +$("speed").value); };
   G.timer = setTimeout(loop, 1000 / +$("speed").value);
 }
-function stop() { audio.pressure(false); G.playing = false; clearTimeout(G.timer); $("btnPlay").textContent = "▶ Play"; playIcon(); SND.setPaused(true); }
+function stop() { if (G.playing) plog.input("pause", {}, G.st && G.st.t); audio.pressure(false); G.playing = false; clearTimeout(G.timer); $("btnPlay").textContent = "▶ Play"; playIcon(); SND.setPaused(true); }
 function playIcon() { $("aPlay").classList.toggle("on", G.playing); $("aPlay").querySelector("span").textContent = G.playing ? "Pause" : "Play"; }
 
 /* queue an action for the next tick; when paused, take that tick right away */
@@ -265,18 +333,24 @@ function notify(text,ms=2100) {
 }
 
 const book=createNotebook(G,nameOf,slot=>{
-  if(fx.aiming())return;
+  if(fx.aiming()||hiderMode())return;
+  plog.input("select",{slot,via:"notebook"},G.st&&G.st.t);
   stop(); G.sel=slot; G.target=-1; book.update();updateBar();render();
 },notify);
 
 function finish() {
-  const {won,title}=book.finish();
+  const {won,title}=hiderMode()?hiderReport():book.finish();
+  const r=G.st.reveal;
+  plog.end({ status: "finished", won, title, terminal: { tick: r.tick, outcome: r.outcome, payoff: r.payoff },
+             revelation: { hider_slot: r.hider_slot, mission: r.mission, progress: r.progress, credit_ticks: r.credit_ticks, t_c: r.t_c, path: r.path },
+             notebook: hiderMode() ? null : book.snapshot() });
+  logStatus();
   SND.end(won);
   $("btnPlay").disabled=$("btnStep").disabled=$("aPlay").disabled=true;
   $("report").hidden=false;
   $("rewind").textContent="Replay";
   G.revealAt=performance.now();
-  notify(title+" · "+nameOf(G.st.reveal.hider_slot),1650);
+  notify(hiderMode()?title:title+" · "+nameOf(G.st.reveal.hider_slot),1650);
   if(G.scored)G.reportTimer=setTimeout(showReport,1650);
 }
 function showReport() {
@@ -307,6 +381,7 @@ function review(frame, playing=false){
   fx.resetEffects();
   $("banner").hidden=true;
   G.cursor=frame;
+  plog.input("review", { frame, playing }, G.st.t);
   G.speech=[];
   G.replaying=playing;
   G.frameTime=performance.now();
@@ -331,7 +406,8 @@ $("night").onclick=()=>{
 /* ------------------------------------------------------------------ input */
 $("btnNew").onclick = newGame;
 const soundLabel = () => { $("btnSound").textContent = SND.on ? "🔊 Sound" : "🔇 Sound"; $("btnSound").classList.toggle("active", SND.on); };
-$("btnSound").onclick = () => { SND.toggle(); audio.mute(); soundLabel(); };
+$("btnSound").onclick = () => { SND.toggle(); audio.mute(); soundLabel(); plog.input("sound", { on: SND.on }, G.st && G.st.t); };
+$("speed").addEventListener("change", () => plog.input("speed", { speed: +$("speed").value }, G.st && G.st.t));
 soundLabel();
 $("ovBtn").onclick = newGame;
 $("btnPlay").onclick = () => (G.playing ? stop() : play());
@@ -361,11 +437,13 @@ function pick(e) {
   if (fx.aiming() || G.cursor!=null || !G.st || G.st.done) return;
   const p = cellFromEvent(e), st = G.st;
   if (p[0]<0||p[1]<0||p[0]>=G.geo.width||p[1]>=G.geo.height) return;
+  if (hiderMode()) return hiderPick(p);
   let dot = -1, bd = 1.6;  // nearest runner within ~1.5 cells (easier on touch screens)
   const q = cellFloat(e);
   (G.drawn || st.positions).forEach(([x, y], s) => { const d = Math.hypot(x + .5 - q[0], y + .5 - q[1]); if (d < bd) { bd = d; dot = s; } });
   if (dot >= 0) { G.sel = dot; G.target = -1; }
   else { const t = tileOf(p); G.sel = -1; G.target = G.target === t ? -1 : t; }
+  plog.input(dot >= 0 ? "select" : "aim", dot >= 0 ? { slot: dot } : { tile: G.target, cell: p }, st.t);
   book.update(); updateBar(); render();
 }
 const pulseTile = () => !G.st ? -1 : G.sel >= 0 ? tileOf(G.st.positions[G.sel]) : G.target;
@@ -386,6 +464,10 @@ function actionState() {
 const ACT = { accuse: "aAccuse", track: "aTrack", push: "aPush", pull: "aPull" };
 function updateBar() {
   if (!G.st) return;
+  const hm = hiderMode();
+  for (const id of Object.values(ACT)) $(id).hidden = hm;
+  $("aStay").hidden = !hm;
+  if (hm) return hiderBar();
   const s = actionState(), st = G.st;
   for (const [k, id] of Object.entries(ACT)) {
     const b = $(id), a = s[k];
@@ -405,8 +487,21 @@ function updateBar() {
   else t.textContent = "Tap a runner or the ground";
 }
 
+function hiderBar() {
+  const st = G.st, me = st.me, t = $("target");
+  $("aStay").disabled = st.done || G.cursor != null;
+  if (G.cursor != null) { t.textContent = "Review · moves are off"; return; }
+  if (st.done) { t.textContent = "Case closed"; return; }
+  const next = me.progress < me.mission.length ? me.mission[me.progress] : null;
+  const head = `<span class="chip" style="background:${slotColor(me.slot)}"></span> You are <b>${nameOf(me.slot)}</b> · `;
+  if (!next) t.innerHTML = head + `<b>escape in ${me.extract_left}</b> · stay hidden`;
+  else t.innerHTML = head + `next: <b>${stationTitle(next)}</b> (${me.progress + 1}/3)` +
+    (me.dwell ? ` · dwell ${me.dwell}/${G.geo.rules.dwell_required}` : "") + (G.goal ? " · walking" : " · tap where to go");
+}
+
 function act(kind) {
-  if ($(ACT[kind]).disabled) return;
+  if (hiderMode() || $(ACT[kind]).disabled) return;
+  plog.input("action", { kind, slot: G.sel, tile: pulseTile(), playing: G.playing }, G.st.t);
   const resume = G.playing;
   if (kind === "accuse") {
     stop();
@@ -416,6 +511,7 @@ function act(kind) {
       dialog.returnValue = "cancel";
       $("confirmName").textContent = "Accuse " + nameOf(arg) + "?";
       dialog.onclose = () => {
+        plog.input("confirm_last", { slot: arg, fired: dialog.returnValue === "fire" }, G.st.t);
         if (dialog.returnValue === "fire") fire(arg, resume);
         else if (resume) play();
       };
@@ -454,6 +550,92 @@ for (const [k, id] of Object.entries(ACT)) {
 }
 $("aPlay").onclick = () => $("btnPlay").click();
 
+/* ------------------------------------------------------------------ playing as the Hider
+   Tap a cell: your runner walks there, one step per tick (shortest path around walls), then stays. Tap yourself or
+   press Stay to hold still (stand on a station for its dwell count). Arrow keys / WASD (+ Q E Z C diagonals) take a
+   single step on the next tick. The AI Detector only ever sees the public observation (positions, its own actions). */
+const MOVES = [[0, 0], [0, -1], [1, -1], [1, 0], [1, 1], [0, 1], [-1, 1], [-1, 0], [-1, -1]];
+function distField(goal) {
+  const W = G.geo.width, H = G.geo.height, wall = new Set(G.geo.walls.map(([x, y]) => y * W + x));
+  const d = new Array(W * H).fill(Infinity), q = [goal];
+  d[goal[1] * W + goal[0]] = 0;
+  while (q.length) {
+    const [x, y] = q.shift(), k = d[y * W + x];
+    for (const [dx, dy] of MOVES.slice(1)) {
+      const nx = x + dx, ny = y + dy, j = ny * W + nx;
+      if (nx < 0 || ny < 0 || nx >= W || ny >= H || wall.has(j) || d[j] <= k + 1) continue;
+      if (dx && dy && (wall.has(y * W + nx) || wall.has(ny * W + x))) continue;  // no corner cutting
+      d[j] = k + 1; q.push([nx, ny]);
+    }
+  }
+  return d;
+}
+function nextMove() {
+  const me = G.st.me, [x, y] = G.st.positions[me.slot];
+  if (G.step != null) return me.legal[G.step] ? G.step : 0;
+  if (!G.goal) return 0;
+  if (G.goal[0] === x && G.goal[1] === y) { G.goal = null; return 0; }
+  const d = distField(G.goal), W = G.geo.width;
+  let best = 0, bd = d[y * W + x];
+  MOVES.forEach(([dx, dy], m) => {
+    if (!m || !me.legal[m]) return;
+    const v = d[(y + dy) * W + x + dx] + (dx && dy ? 0.01 : 0);  // prefer straight steps on ties
+    if (v < bd) { bd = v; best = m; }
+  });
+  if (!best) G.goal = null;  // unreachable or blocked: stop
+  return best;
+}
+function hiderPick(p) {
+  const me = G.st.me, [x, y] = G.st.positions[me.slot];
+  const W = G.geo.width;
+  if ((p[0] === x && p[1] === y) || G.geo.walls.some(([wx, wy]) => wx === p[0] && wy === p[1])) {
+    G.goal = null; plog.input("stay", {}, G.st.t);
+  } else {
+    G.goal = p; plog.input("goal", { cell: p }, G.st.t);
+    if (distField(p)[y * W + x] === Infinity) { G.goal = null; notify("You cannot get there"); }
+  }
+  updateBar(); render();
+}
+function stepKey(m) {
+  if (!G.st || G.st.done || G.cursor != null || !hiderMode()) return;
+  G.goal = null; G.step = m;
+  plog.input("key_step", { move: m }, G.st.t);
+  if (!G.playing) tick(); else updateBar();
+}
+$("aStay").onclick = () => { if (hiderMode() && G.st && !G.st.done) stepKey(0); };
+function announceAI(events) {
+  const me = G.st.me.slot;
+  for (const e of events) {
+    if (e.type === "pulse") notify(`Detector ${e.mode || "push"} pulse near the ${nearStation(e.center)}`);
+    else if (e.type === "track") notify(e.slot === me ? "⚠ The Detector is tracking you!" : `Detector tracks ${nameOf(e.slot)}`, 2600);
+    else if (e.type === "accuse_wrong") notify(`Detector accused ${nameOf(e.slot)}: wrong · ${G.st.guesses} left`, 2600);
+  }
+}
+const HREC = "anomaly_hider_record";
+function hiderRecord() { try { return Object.assign({ cases: 0, escapes: 0, streak: 0 }, JSON.parse(localStorage.getItem(HREC))); } catch (e) { return { cases: 0, escapes: 0, streak: 0 }; } }
+function hiderReport() {
+  const r = G.st.reveal, ev = G.st.events;
+  const won = r.outcome === "EXTRACTED" || r.outcome === "OUT_OF_GUESSES";
+  const title = { EXTRACTED: "You escaped!", OUT_OF_GUESSES: "Detector's last shot missed: you win", DETECTED: "Caught by the Detector",
+                  DEADLINE_MISSION_FAILED: "Time ran out: mission failed" }[r.outcome];
+  const rec = hiderRecord();
+  if (G.scored && (!G.daily || !rec[G.daily])) {
+    rec.cases++; rec.escapes += Number(won); rec.streak = won ? rec.streak + 1 : 0;
+    if (G.daily) rec[G.daily] = true;
+    try { localStorage.setItem(HREC, JSON.stringify(rec)); } catch (e) { /* storage unavailable */ }
+  }
+  $("verdict").textContent = title;
+  $("verdict").className = won ? "success" : "loss";
+  const tracked = ev.filter((e) => e.type === "track" && e.slot === r.hider_slot).map((e) => "T" + e.t);
+  const shots = ev.filter((e) => e.type.startsWith("accuse"));
+  $("findings").innerHTML = `<p>You were <b>${nameOf(r.hider_slot)}</b> · tick ${r.tick}</p>` +
+    `<h3>Your mission · ${r.progress}/3</h3><ol>` + r.mission.map((id, i) => `<li>${stationTitle(id)}${i < r.progress ? " ✓ · tick " + r.credit_ticks[i] : " · incomplete"}</li>`).join("") + "</ol>" +
+    `<h3>The Detector</h3><p>${shots.length} accusation${shots.length === 1 ? "" : "s"}${shots.length ? " (" + shots.map((e) => nameOf(e.slot) + " T" + e.t).join(", ") + ")" : ""} · ` +
+    `${ev.filter((e) => e.type === "pulse").length} pulses · ${tracked.length ? "tracked you at " + tracked.join(", ") : "never tracked you"}</p>` +
+    `<p>Hider record: ${rec.escapes} wins / ${rec.cases} cases · ${rec.streak} streak</p>`;
+  return { won, title };
+}
+
 /* Full screen: the board fills the screen with the action bar at the bottom. Uses the Fullscreen API where it exists
    (Android, desktop) and a fixed full-window layout everywhere (iPhone Safari has no page fullscreen). */
 function setFull(on) {
@@ -467,16 +649,16 @@ function setFull(on) {
   } else if (!on && document.fullscreenElement) document.exitFullscreen().catch(() => {});
   if (G.fit) G.fit();
 }
-$("aFull").onclick = () => setFull(!document.body.classList.contains("full"));
+$("aFull").onclick = () => { const on = !document.body.classList.contains("full"); plog.input("full", { on }, G.st && G.st.t); setFull(on); };
 document.addEventListener("fullscreenchange", () => { if (!document.fullscreenElement && document.body.classList.contains("full")) setFull(false); });
 
 $("arena").addEventListener("click", pick);
 $("arena").addEventListener("contextmenu",e=>{
   e.preventDefault();
-  if(!G.st || G.st.done || G.cursor!=null || fx.aiming())return;
+  if(!G.st || G.st.done || G.cursor!=null || fx.aiming() || hiderMode())return;
   const [x,y]=cellFromEvent(e);
   const slot=G.st.positions.findIndex(p=>p[0]===x && p[1]===y);
-  if(slot>=0){G.sel=slot;G.target=-1;book.mark(slot,"High");updateBar();render();}
+  if(slot>=0){G.sel=slot;G.target=-1;book.mark(slot,"High");plog.input("mark",{slot,mark:"High",via:"right-click"},G.st.t);updateBar();render();}
 });
 document.addEventListener("keydown", (e) => {  // Space = play / pause, M = sound, F = full screen, A / T / P / L = actions
   if (e.target.closest("input,select,textarea,dialog") || fx.aiming() || e.ctrlKey || e.metaKey || e.altKey) return;
@@ -486,6 +668,11 @@ document.addEventListener("keydown", (e) => {  // Space = play / pause, M = soun
   if (k === "m") $("btnSound").click();
   if (k === "f") $("aFull").click();
   if (k === "escape" && document.body.classList.contains("full")) setFull(false);
+  if (hiderMode()) {
+    const m = { arrowup: 1, w: 1, arrowright: 3, d: 3, arrowdown: 5, x: 5, arrowleft: 7, a: 7, e: 2, c: 4, z: 6, q: 8, s: 0, ".": 0 }[k];
+    if (m !== undefined) { e.preventDefault(); stepKey(m); }
+    return;
+  }
   const a = { a: "accuse", t: "track", p: "push", l: "pull" }[k];
   if (a) act(a);
 });
@@ -519,16 +706,19 @@ function render() {
   ctx.filter="none";
   ctx.translate(G.scene.padX*cs,G.scene.padY*cs);
   G.scene.ambient(ctx,fx.motionTime(now),G.night);
-  const mission = reveal ? reveal.mission : [];
-  Object.entries(geo.stations).forEach(([n, [x, y]]) => {  // crisp station names (+ mission order after the reveal)
+  const me = st.me;  // only in role "hider": the human's own private view
+  const mission = reveal ? reveal.mission : me ? me.mission : [];
+  Object.entries(geo.stations).forEach(([n, [x, y]]) => {  // crisp station names (+ mission order: own, or after the reveal)
     const mi = mission.indexOf(n);
-    const credited = mi>=0 && reveal.credit_ticks[mi]<k;
+    const credited = mi>=0 && (reveal ? reveal.credit_ticks[mi]<k : mi<me.progress);
+    const nextStop = !reveal && me && mi===me.progress;
     const lit = credited || fx.station(ctx,n,x,y,cs,fx.motionTime(now));
     ctx.font = `700 ${cs * 0.42}px system-ui`; ctx.textAlign = "center"; ctx.textBaseline = "bottom";
     const label = (mi >= 0 ? `${credited?"✓ ":""}${mi + 1}. ` : "") + stationTitle(n);
     const w = ctx.measureText(label).width + 8, h = cs * 0.55;
     const lx = Math.min(Math.max((x + .5) * cs, w / 2 + 2), c.width - w / 2 - 2), ly = Math.max(h + 1, y * cs - cs * 0.66);
-    ctx.fillStyle = lit ? "#ffda62" : mi >= 0 ? "#fac4cc" : "rgba(28,28,34,0.72)"; rr(ctx, lx - w / 2, ly - h, w, h, 5); ctx.fill();
+    ctx.fillStyle = lit ? "#ffda62" : nextStop ? "#9ff0cf" : mi >= 0 ? "#fac4cc" : "rgba(28,28,34,0.72)"; rr(ctx, lx - w / 2, ly - h, w, h, 5); ctx.fill();
+    if (nextStop) { ctx.strokeStyle = "#0d6b4c"; ctx.lineWidth = 2.5; ctx.stroke(); }
     ctx.fillStyle = lit || mi >= 0 ? "#1c1c22" : "#fff4cc"; ctx.fillText(label, lx, ly - 1);
   });
   // pulse area preview: the aimed ground spot, or the selected runner's area while a pulse button is hovered
@@ -603,8 +793,19 @@ function render() {
       ctx.fillStyle = css("--text-primary"); ctx.beginPath(); ctx.arc(cx + r + 4, cy - r - 4, cs * 0.17, 0, 2 * Math.PI); ctx.fill();
       ctx.fillStyle = css("--surface-1"); ctx.font = `800 ${cs * 0.22}px system-ui`; ctx.textBaseline = "middle"; ctx.fillText("★", cx + r + 4, cy - r - 3);  // not "H": that is a runner initial
     }
-    if (s === G.sel) { ctx.strokeStyle = css("--accent"); ctx.lineWidth = 2.5; ctx.beginPath(); ctx.arc(cx, cy, r + 9, 0, 2 * Math.PI); ctx.stroke(); }
+    if (me && s === me.slot && !reveal) {  // the human Hider's own runner
+      ctx.strokeStyle = "#ffd34d"; ctx.lineWidth = 4; ctx.beginPath(); ctx.arc(cx, cy + cs * .18, r + 7, 0, 2 * Math.PI); ctx.stroke();
+      ctx.fillStyle = "#ffd34d"; ctx.font = `800 ${cs * .26}px system-ui`; ctx.textAlign = "center"; ctx.textBaseline = "top";
+      ctx.fillText("YOU", cx, cy + r + cs * .22);
+    }
+    if (s === G.sel && !(me && s === me.slot)) { ctx.strokeStyle = css("--accent"); ctx.lineWidth = 2.5; ctx.beginPath(); ctx.arc(cx, cy, r + 9, 0, 2 * Math.PI); ctx.stroke(); }
   });
+  if (me && G.goal && !reviewing && !G.st.done) {  // where the human Hider is walking to
+    const [gx, gy] = G.goal;
+    ctx.strokeStyle = "#ffd34d"; ctx.lineWidth = 2.5; ctx.setLineDash([5, 4]);
+    ctx.beginPath(); ctx.arc((gx + .5) * cs, (gy + .5) * cs, cs * .36, 0, 2 * Math.PI); ctx.stroke(); ctx.setLineDash([]);
+    ctx.fillStyle = "#ffd34d"; ctx.beginPath(); ctx.arc((gx + .5) * cs, (gy + .5) * cs, cs * .08, 0, 2 * Math.PI); ctx.fill();
+  }
   bubbles(ctx, anim.say, at, cs, now);
   fx.crosshair(ctx,at,cs,now);
   ctx.restore();
@@ -724,8 +925,18 @@ function renderPanel(st) {
   $("selInfo").innerHTML = G.sel >= 0
     ? `<span class="chip" style="background:${slotColor(G.sel)}"></span> ${nameOf(G.sel)}${st.cleared.includes(G.sel) ? " (cleared)" : ""} · trail = last ${TRAIL} ticks`
     : "Select a runner to track or accuse. Select the ground to send a pulse.";
+  if (hiderMode() && st.me) {
+    const me = st.me, need = G.geo.rules.dwell_required;
+    $("selInfo").innerHTML = "You are the Hider. Tap where to walk; tap yourself or <b>Stay</b> to stand still. Arrow keys / WASD step once.";
+    $("missionInfo").innerHTML = me.mission.map((id, i) => `<li class="${i < me.progress ? "done" : i === me.progress ? "now" : ""}">${stationTitle(id)}` +
+      (i < me.progress ? " ✓" : i === me.progress && me.dwell ? ` · ${me.dwell}/${need}` : "") + "</li>").join("") +
+      `<li class="${me.progress >= me.mission.length ? "now" : ""}">Escape: survive ${G.geo.rules.extraction_ticks} ticks` +
+      (me.progress >= me.mission.length ? ` · ${me.extract_left} left` : "") + "</li>";
+    const hr = hiderRecord();
+    $("score").textContent = `Hider · ${hr.escapes}/${hr.cases} wins`;
+  } else if (!hiderMode()) career();
   $("pending").textContent = G.pending ? `Queued for next tick: ${G.pending.kind} ${G.pending.arg}` : "";
-  $("hint").textContent = replay ? "Recorded footage · Your live case is paused." : G.st.done?"Open Report to see the mission and your deductions.":"Tap a runner or the ground, then an action below  ·  Space play / pause  ·  F full screen";
+  $("hint").textContent = replay ? "Recorded footage · Your live case is paused." : G.st.done?"Open Report to see the mission and your deductions.":hiderMode()?"Tap where to walk  ·  Stay holds still  ·  arrows / WASD step  ·  Space play / pause":"Tap a runner or the ground, then an action below  ·  Space play / pause  ·  F full screen";
   const ol = $("events");
   ol.innerHTML = st.events.length ? "" : "<li class='muted'>No events yet</li>";
   st.events.forEach((e) => {
@@ -754,6 +965,15 @@ function autotest() {
   newGame();
   G.scored = false;
   let n = 0;
+  if (hiderMode()) {  // walk the mission like a greedy Hider; the AI Detector acts on its own
+    while (!G.st.done && n < 400) {
+      const me = G.st.me;
+      G.goal = me.progress < me.mission.length ? G.geo.stations[me.mission[me.progress]] : null;
+      tick(); n++;
+    }
+    document.title = `AUTOTEST ${G.st.done ? "OK" : "INCOMPLETE"} hider ${G.st.reveal ? G.st.reveal.outcome : ""} t=${G.st.t} events=${G.st.events.length} logs=${plog.stored().length}`;
+    return;
+  }
   while (!G.st.done && n < 400) {
     const st = G.st, r = Math.random();
     if (st.can.pulse && r < 0.03) submit(r < 0.015 ? "push" : "pull", Math.floor(Math.random() * 36));

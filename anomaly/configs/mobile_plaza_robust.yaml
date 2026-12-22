@@ -1,0 +1,6 @@
+# Robust AI Detector for the web game's "play as Hider" role (plaza rule: last miss ends the case).
+# Half of the training episodes use a scripted Hider instead of the frozen learned Hider, so the Detector
+# does not overfit to one opponent (mobile_plaza_dbr_1m: 0.90 detected vs the learned Hider, 0.26 vs greedy).
+inherit: mobile_plaza.yaml
+train:
+  scripted_hiders: {greedy: 0.20, mixed: 0.15, npc_clone: 0.15}

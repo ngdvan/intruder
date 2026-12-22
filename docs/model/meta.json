@@ -3,12 +3,12 @@
  "ticks": 1000448,
  "iteration": 114,
  "params": 275130,
- "verify_max_logit_diff": 2.384185791015625e-06,
+ "verify_max_logit_diff": 1.9073486328125e-06,
  "controller_extracted_vs_passive": 1.0,
  "controller_extracted_vs_passive_by_dots": {
   "3": 1.0,
   "5": 1.0,
-  "11": 0.99
+  "11": 1.0
  },
  "trained_dots": [
   3,
@@ -35,5 +35,21 @@
   "rng.py",
   "world.py",
   "webgame.py"
- ]
+ ],
+ "detector": {
+  "checkpoint": "runs/mobile_2500k/checkpoints/iter_00114.pt",
+  "ticks": 1000448,
+  "iteration": 114,
+  "params": 311696,
+  "verify_max_prob_diff": 7.748603820800781e-07,
+  "frozen": [],
+  "rules": {
+   "last_miss_ends": false
+  },
+  "controller_detected_vs_trained_hider_by_dots": {
+   "3": 0.3,
+   "5": 0.4,
+   "11": 0.6
+  }
+ }
 }

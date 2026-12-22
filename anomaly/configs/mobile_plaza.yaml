@@ -1,0 +1,10 @@
+# MOBILE + PLAZA rule (web game rules, NOT the spec v0.2 benchmark).
+# Same world / mission / NPC / obs as mobile.yaml, plus the rule the browser plaza game uses: a wrong LAST accusation
+# ends the case at once (OUT_OF_GUESSES, Hider payoff = escape). Used to train a Detector best response against the
+# frozen web Hider (runs/mobile_2500k iter_00114), for the "play as Hider" web mode. Reason: log.md 2026-12-22.
+inherit: mobile.yaml
+detector:
+  last_miss_ends: true
+train:
+  mode: pure                  # frozen Hider: league pools would only replay the same Hider
+  eval_every_ticks: 250000

@@ -12,6 +12,7 @@ from .rng import RNGStreams
 DETECTED = "DETECTED"
 EXTRACTED = "EXTRACTED"
 DEADLINE = "DEADLINE_MISSION_FAILED"
+OUT_OF_GUESSES = "OUT_OF_GUESSES"  # detector.last_miss_ends: a wrong last accusation ends the episode (web rule)
 OBSERVE = 0
 
 
@@ -141,6 +142,8 @@ class World:
                 return self._terminate(DETECTED)
             self.pub.record_accuse_wrong(t, arg)
             self.events.append({"t": t, "type": "accuse_wrong", "slot": arg})
+            if self.cfg["detector"].get("last_miss_ends", False) and self.pub.guesses <= 0:
+                return self._terminate(OUT_OF_GUESSES)  # before pulses, movement and dwell credit
         # 4. pulse
         pulsed = None
         if kind in (PUSH, PULL):
@@ -237,7 +240,8 @@ class World:
 
     def payoffs(self) -> tuple[float, float]:
         r = self.cfg["rewards"]
-        key = {DETECTED: "detected", EXTRACTED: "extracted", DEADLINE: "mission_failed"}[self.outcome]
+        key = {DETECTED: "detected", EXTRACTED: "extracted", DEADLINE: "mission_failed",
+               OUT_OF_GUESSES: "extracted"}[self.outcome]  # a lost last guess pays like an escape
         return float(r[key][0]), float(r[key][1])
 
     def revelation(self) -> dict:

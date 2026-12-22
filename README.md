@@ -4,12 +4,13 @@ An adversarial reinforcement-learning game: one of the dots is a trained **Hider
 in a secret order, then escape). The **Detector** watches the crowd and has to catch it with accusations, push/pull
 pulses and tracking.
 
-- **Play it in the browser:** https://ngdvan.github.io/intruder/ (you are the Detector, the Hider is the trained agent).
+- **Play it in the browser:** https://ngdvan.github.io/intruder/ — pick your role: play the Detector against the trained
+  Hider, or play the Hider against a trained Detector.
 - Spec: [ANOMALY_RL_SPEC_v0.2.md](ANOMALY_RL_SPEC_v0.2.md) · experiment log: [log.md](log.md) · agent rules: [agents.md](agents.md)
 - Code: [anomaly/](anomaly/) (simulator, baselines, gates, IPPO + league, BC warm start, evaluation, replay viewer)
 
 The web version runs the exact Python simulator in the browser with [Pyodide](https://pyodide.org); the Hider network
-is a NumPy port of the PyTorch policy, verified against it by `anomaly/scripts/export_web.py`.
+and the Detector networks are NumPy ports of the PyTorch policies, verified against them by `anomaly/scripts/export_web.py`.
 
 The game is a 3D city plaza rendered with Three.js ([docs/game.js](docs/game.js), [docs/plaza.js](docs/plaza.js)), using
 Kenney CC0 models (sources in [docs/README.md](docs/README.md)). In this plaza variant your last wrong guess ends the case
@@ -24,5 +25,13 @@ The full spec v0.2 benchmark (30 dots) is trained with `configs/default.yaml` / 
 ```bash
 cd anomaly && python -m pip install -e ".[dev]" && python -m pytest -q
 python -m anomaly.cli serve          # local replay viewer + training dashboard: http://127.0.0.1:8000/web/
-python scripts/export_web.py --ckpt runs/<run>/checkpoints/final.pt --out ../docs   # rebuild the web opponent
+python scripts/export_web.py --ckpt HIDER.pt --detector DETECTOR.pt --out ../docs   # rebuild the web opponents
+python -m anomaly.cli playtest       # play locally; every human case is saved to anomaly/runs/playtests/
+python -m anomaly.cli playtests      # table + summary.csv of the saved cases (also reads downloaded .jsonl logs)
 ```
+
+The AI Detector is a best response trained against the frozen web Hider under the plaza rules
+(`configs/mobile_plaza.yaml`, `train --freeze hider`). Human playtest logs record every tick (human and AI actions,
+public positions, events), UI inputs and the end-of-case revelation. In the hosted game they stay in the browser (Settings →
+Download logs); under `cli playtest` they are also posted to the local server, which writes a JSON log and a replay that
+`cli serve` → web/ can open. Playtests are observation only: never used for training or benchmark claims.

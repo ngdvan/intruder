@@ -1,10 +1,15 @@
-"""Browser game controller: human Detector vs trained Hider (runs in Pyodide and CPython).
+"""Browser game controller (runs in Pyodide and CPython). Two roles for the human:
 
-Only NumPy + the env package are needed (no torch). The Hider network forward pass is reimplemented in NumPy from
-exported weights (see scripts/export_web.py, which verifies it against PyTorch).
+  role "detector": human Detector vs trained Hider (NumpyHider)
+  role "hider":    human Hider vs trained Detector (NumpyDetector)
 
-Information boundary: `state()` returns only public data until the episode terminates; the Hider's slot, mission and
-progress are added in the terminal `reveal` block only.
+Only NumPy + the env package are needed (no torch). Both network forward passes are reimplemented in NumPy from
+exported weights (scripts/export_web.py verifies them against PyTorch).
+
+Information boundary: the AI Detector is fed `World.observations()[1]`, the public observation only. `state()` returns
+only public data until the episode terminates, except in role "hider", where the human IS the Hider and gets a `me`
+block with their own slot, mission and progress (never in role "detector"). The Hider's identity, mission and
+progress for the other role are added in the terminal `reveal` block only.
 """
 from __future__ import annotations
 
@@ -61,18 +66,93 @@ class NumpyHider:
         return p / p.sum()
 
 
+def _masked_softmax(z, m):
+    z = np.where(m, z, -1e9)
+    z = z - z.max()
+    p = np.exp(z) * m
+    return p / p.sum()
+
+
+class NumpyDetector:
+    """NumPy port of DetectorNet (factorized: type -> target within the segment, spec §11.3)."""
+
+    def __init__(self, w: dict, acts):
+        self.w = {k: np.asarray(v, np.float32) for k, v in w.items()}
+        self.acts = acts
+
+    def _lin(self, x, name):
+        return x @ self.w[name + ".weight"].T + self.w[name + ".bias"]
+
+    def _encode(self, o):
+        n = o["cleared"].shape[0]
+        parts = [o["hist_fine"].reshape(n, -1), o["hist_coarse"].reshape(n, -1), o["slot_summary"],
+                 o["cleared"][:, None], o["last_wrong_accuse"][:, None]]
+        if "tracked" in o:
+            parts.append(o["tracked"][:, None])
+        x = np.concatenate(parts, 1).astype(np.float32)
+        h = _relu(self._lin(x, "enc.ent.0"))
+        h = _relu(self._lin(h, "enc.ent.2"))
+        mu = h.mean(-1, keepdims=True)
+        var = ((h - mu) ** 2).mean(-1, keepdims=True)
+        e = (h - mu) / np.sqrt(var + 1e-5) * self.w["enc.ent.4.weight"] + self.w["enc.ent.4.bias"]
+        sc = _relu(self._lin(o["scalars"], "enc.sc.0"))
+        g = np.concatenate([e.mean(0), e.max(0), self.w["conv_m"], sc])
+        return e, g
+
+    def dist(self, o, mask):
+        """(type probs over [observe, *segments], [target probs per segment]) with the env's masks applied."""
+        e, g = self._encode(o)
+        n = e.shape[0]
+        type_m = [bool(mask[0])]
+        targets = []
+        for kind, _ in self.acts.segments:
+            seg = mask[self.acts.slice(kind)]
+            type_m.append(bool(seg.any()))
+            if kind in (ACCUSE, TRACK):
+                eg = np.concatenate([e, np.broadcast_to(g, (n, g.shape[0]))], 1)
+                z = self._lin(_relu(self._lin(eg, f"heads.{kind}.0")), f"heads.{kind}.2")[:, 0]
+            else:
+                z = self._lin(_relu(self._lin(g, f"heads.{kind}.0")), f"heads.{kind}.2")
+            targets.append(_masked_softmax(z, seg) if seg.any() else np.zeros_like(z))
+        pt = _masked_softmax(self._lin(g, "type_head"), np.array(type_m))
+        return pt, targets
+
+    def probs_full(self, o, mask) -> np.ndarray:
+        pt, targets = self.dist(o, mask)
+        return np.concatenate([pt[:1]] + [pt[i + 1] * t for i, t in enumerate(targets)])
+
+    def sample(self, o, mask, rng) -> int:
+        pt, targets = self.dist(o, mask)
+        ty = int(rng.choice(len(pt), p=pt))
+        if ty == 0:
+            return 0
+        kind, _ = self.acts.segments[ty - 1]
+        return self.acts.encode(kind, int(rng.choice(len(targets[ty - 1]), p=targets[ty - 1])))
+
+
 class Game:
-    def __init__(self, cfg: dict, weights_npz: bytes):
+    def __init__(self, cfg: dict, weights_npz: bytes, detector_npz: bytes | None = None):
         self.base_cfg = cfg
         self.geom = Geometry(cfg)
         self.hider = NumpyHider(dict(np.load(io.BytesIO(bytes(weights_npz)))))
+        self.det_w = dict(np.load(io.BytesIO(bytes(detector_npz)))) if detector_npz is not None else None
+        self.role = "detector"
         self._build(cfg)
 
     def _build(self, cfg):
         self.cfg = cfg
         self.world = World(cfg, self.geom, robust_eval=True)
         self.acts = self.world.acts
+        self.detector = NumpyDetector(self.det_w, self.acts) if self.det_w is not None else None
         self.history = []
+        self.last_ai = None
+
+    def set_role(self, role: str) -> str:
+        """Which side the human plays: "detector" (default) or "hider" (needs exported detector weights)."""
+        if role == "hider" and self.detector is None:
+            raise ValueError("no detector weights exported")
+        self.role = "hider" if role == "hider" else "detector"
+        return self.role
 
     def configure(self, n_npc: int) -> str:
         """Change the crowd size (n_npc NPCs + 1 Hider). The Hider net is permutation-equivariant over dots, so the
@@ -103,11 +183,27 @@ class Game:
     def new(self, seed: int) -> str:
         self.world.reset(int(seed))
         self.history = [self.world.pos.tolist()]
+        self.last_ai = None
+        return self.state()
+
+    def move(self, a_h: int) -> str:
+        """Role "hider": the human Hider's move (0 = stay, 1..8 = MOVES); the AI Detector answers in the same tick."""
+        w = self.world
+        if w.done or self.role != "hider":
+            return self.state()
+        a_h = int(a_h)
+        if not (0 <= a_h < 9) or not w.hider_mask()[a_h]:
+            a_h = 0  # blocked direction: stay (the UI only offers legal moves; be safe anyway)
+        _, od = w.observations()  # public observation only
+        a_d = self.detector.sample(od, w.detector_mask(), w.rng.policy_D)
+        self.last_ai = self.acts.decode(a_d)
+        w.step(a_h, a_d)
+        self.history.append(w.pos.tolist())
         return self.state()
 
     def step(self, kind: str, arg: int = -1) -> str:
         w = self.world
-        if w.done:
+        if w.done or self.role != "detector":
             return self.state()
         a_d = 0 if kind == OBSERVE else self.acts.encode(kind, int(arg))
         if not w.detector_mask()[a_d]:
@@ -138,7 +234,14 @@ class Game:
             "can": {"accuse": bool(m[self.acts.slice(ACCUSE)].any()), "pulse": bool(m[self.acts.slice(PUSH)].any()),
                     "track": bool(self.acts.track and m[self.acts.slice(TRACK)].any())},
             "done": bool(w.done),
+            "role": self.role,
         }
+        if self.role == "hider":  # the human is the Hider: their own private view (never sent in role "detector")
+            s["me"] = {"slot": int(w.hider_slot), "mission": [self.geom.station_names[i] for i in w.mission],
+                       "progress": int(w.progress), "dwell": int(w.dwell_ctr), "extract_left": int(w.extract_left()),
+                       "legal": [bool(b) for b in w.hider_mask()]}
+            if self.last_ai is not None:  # the AI Detector's last action (public: it shows up as an event anyway)
+                s["ai"] = {"kind": self.last_ai[0], "arg": -1 if self.last_ai[1] is None else int(self.last_ai[1])}
         if w.done:  # revelation only after termination
             ph, pd = w.payoffs()
             s["reveal"] = {"outcome": w.outcome, "tick": int(w.terminal_tick), "hider_slot": int(w.hider_slot),

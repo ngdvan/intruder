@@ -10,7 +10,7 @@ from ..agents.baselines import make_baseline
 from ..config import config_hash
 from ..env.game import AnomalyEnv
 from ..env.geometry import Geometry
-from ..env.world import DEADLINE, DETECTED, EXTRACTED
+from ..env.world import DEADLINE, DETECTED, EXTRACTED, OUT_OF_GUESSES
 from ..replay.recorder import ReplayRecorder
 from .stats import bootstrap_mean, wilson
 
@@ -104,6 +104,7 @@ def summarize(recs) -> dict:
     s["P_extracted"] = wilson(k(lambda r: r["outcome"] == EXTRACTED), n)
     s["P_detected"] = wilson(k(lambda r: r["outcome"] == DETECTED), n)
     s["P_mission_failed"] = wilson(k(lambda r: r["outcome"] == DEADLINE), n)
+    s["P_out_of_guesses"] = wilson(k(lambda r: r["outcome"] == OUT_OF_GUESSES), n)  # 0 unless detector.last_miss_ends
     s["P_failed_by_progress"] = {
         p: k(lambda r, p=p: r["outcome"] == DEADLINE and r["progress"] == p) / max(n, 1) for p in range(4)
     }

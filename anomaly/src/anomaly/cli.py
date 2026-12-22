@@ -80,6 +80,7 @@ def cmd_evaluate(a):
               "config_hash": config_hash(cfg)})
     print(f"{a.hider} vs {a.detector} ({a.episodes} eps, {a.mode}): EXTRACTED {fmt_ci(s['P_extracted'])} | "
           f"DETECTED {fmt_ci(s['P_detected'])} | FAILED {fmt_ci(s['P_mission_failed'])} | "
+          f"OUT_OF_GUESSES {fmt_ci(s['P_out_of_guesses'])} | "
           f"hider payoff {fmt_ci(s['payoff_hider'])} | acc/ep {s['accusations_per_ep']:.2f} "
           f"pulses/ep {s['pulses_per_ep']:.2f}")
     if a.run:
@@ -150,10 +151,11 @@ def _make_eval_fn(cfg, episodes, workers, log):
                 key = f"{'H' if h == ckpt else h}_vs_{'D' if d == ckpt else d}{suffix}"
                 s = summarize(evaluate(c, h, d, seeds, workers))
                 out[key] = {"extracted": s["P_extracted"], "detected": s["P_detected"],
-                            "failed": s["P_mission_failed"], "acc_per_ep": s["accusations_per_ep"],
+                            "failed": s["P_mission_failed"], "out_of_guesses": s["P_out_of_guesses"], "acc_per_ep": s["accusations_per_ep"],
                             "pulses_per_ep": s["pulses_per_ep"], "pulls_per_ep": s["pulls_per_ep"],
                             "tracks_per_ep": s["tracks_per_ep"]}
                 log(f"  eval {key:26s} ext {s['P_extracted'][0]:.3f} det {s['P_detected'][0]:.3f} "
+                    f"oog {s['P_out_of_guesses'][0]:.3f} "
                     f"acc/ep {s['accusations_per_ep']:.2f} pulses/ep {s['pulses_per_ep']:.2f} "
                     f"(pull {s['pulls_per_ep']:.2f}) tracks/ep {s['tracks_per_ep']:.2f}")
         return out
@@ -170,7 +172,10 @@ def cmd_train(a):
     torch.set_num_threads(a.threads)
     rd = _run_dir(a.run, "train")
     log = _logger(rd)
-    tr = Trainer(cfg, a.seed, rd, mode=a.mode, init=a.init, log=log)
+    freeze = {r for r in (a.freeze or "").split(",") if r}
+    if freeze and not a.init:
+        sys.exit("--freeze needs --init (the frozen role's weights come from that checkpoint)")
+    tr = Trainer(cfg, a.seed, rd, mode=a.mode, init=a.init, log=log, freeze=freeze)
     open(os.path.join(rd, "metrics.jsonl"), "a").close()
     _write_runs_index()  # make the run visible to the live viewer immediately
     eval_fn = _make_eval_fn(cfg, a.eval_episodes or cfg["train"]["eval_episodes"], a.workers, log)
@@ -246,6 +251,39 @@ def cmd_serve(a):
         srv.serve_forever()
 
 
+def cmd_playtest(a):
+    """Serve the web game (docs/) and save every human case the page POSTs to runs/playtests/."""
+    from .playtest import serve
+    docs = os.path.abspath(os.path.join(PKG_ROOT, "..", "docs"))
+    if a.host not in ("127.0.0.1", "localhost"):
+        print(f"WARNING: listening on {a.host}: anyone on this network can open the game and post logs.")
+    serve(docs, os.path.join(RUNS, "playtests"), a.host, a.port, on_index=_write_runs_index)
+
+
+def cmd_playtests(a):
+    """Summary table of human playtest cases (saved by `playtest` and / or downloaded .jsonl files)."""
+    from .playtest import all_log_files, load_logs, summary_rows, write_summary
+    root = os.path.join(RUNS, "playtests")
+    logs = load_logs(all_log_files(root, a.files))
+    rows = summary_rows(logs)
+    if not rows:
+        print("no playtest logs found under", root)
+        return
+    cols = ["started_at", "tester", "role", "map", "dots", "status", "outcome", "ticks", "human_actions", "inputs", "duration_s"]
+    w = {c: max(len(c), *(len(str(r[c])[:19]) for r in rows)) for c in cols}
+    print("  ".join(c.ljust(w[c]) for c in cols))
+    for r in rows:
+        print("  ".join(str(r[c])[:19].ljust(w[c]) for c in cols))
+    fin = [r for r in rows if r["status"] == "finished"]
+    for role in ("detector", "hider"):
+        rr = [r for r in fin if r["role"] == role]
+        if rr:
+            won = sum(1 for r in rr if r["won"] is True)
+            print(f"human as {role}: {won}/{len(rr)} won ({len(rr)} finished cases)")
+    write_summary(rows, os.path.join(root, "summary.csv"))
+    print("summary ->", os.path.join(root, "summary.csv"))
+
+
 def main(argv=None):
     p = argparse.ArgumentParser(prog="anomaly")
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -285,6 +323,9 @@ def main(argv=None):
     sp.add_argument("--eval-episodes", type=int, default=None)
     sp.add_argument("--replays", type=int, default=5)
     sp.add_argument("--i-chose-this-budget", action="store_true")
+    sp.add_argument("--freeze", default=None, choices=["hider", "detector"],
+                    help="keep this role fixed at --init's weights; only the other role learns (best response). "
+                         "Loads weights only (fresh tick counter, optimizer and pools).")
     sp.set_defaults(fn=cmd_train)
 
     sp = sub.add_parser("smoke"); common(sp, seed=11)
@@ -301,6 +342,14 @@ def main(argv=None):
     sp = sub.add_parser("frontier"); common(sp, episodes=1000)
     sp.add_argument("--train-episodes", type=int, default=2000)
     sp.set_defaults(fn=cmd_frontier)
+
+    sp = sub.add_parser("playtest", help="serve the web game and save human play logs to runs/playtests/")
+    sp.add_argument("--host", default="127.0.0.1", help="0.0.0.0 to let phones on this network join")
+    sp.add_argument("--port", type=int, default=8765)
+    sp.set_defaults(fn=cmd_playtest)
+    sp = sub.add_parser("playtests", help="summarize human play logs")
+    sp.add_argument("files", nargs="*", help="extra downloaded .jsonl / .json logs")
+    sp.set_defaults(fn=cmd_playtests)
 
     sp = sub.add_parser("serve")
     sp.add_argument("--port", type=int, default=8000)

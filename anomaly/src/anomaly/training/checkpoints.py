@@ -37,6 +37,7 @@ def save_checkpoint(path, trainer):
         "rng": _ser_rng(trainer.rng),
         "torch_gen": trainer.gen.get_state(),
         "seed": trainer.seed,
+        "freeze": sorted(getattr(trainer, "freeze", ())),
         "config_yaml": __import__("yaml").safe_dump(trainer.cfg),
         "versions": {"python": sys.version.split()[0], "torch": str(torch.__version__), "numpy": str(np.__version__),
                      "platform": platform.platform()},

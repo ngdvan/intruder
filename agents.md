@@ -36,13 +36,18 @@ python -m anomaly.cli evaluate  --hider greedy --detector heuristic --episodes 2
 python -m anomaly.cli warmstart --config configs/smoke.yaml --seed 11 --run NAME
 python -m anomaly.cli train     --config configs/smoke.yaml --steps 50000 --seed 11 --run NAME [--init runs/X/checkpoints/warmstart.pt]
 python -m anomaly.cli serve     # then open http://localhost:8000/web/
-python scripts/export_web.py --ckpt runs/RUN/checkpoints/final.pt --out ../docs   # update the web opponent
+python scripts/export_web.py --ckpt HIDER.pt [--detector DETECTOR.pt] --out ../docs   # update the web opponent(s)
+python -m anomaly.cli train --config configs/mobile_plaza.yaml --init HIDER.pt --freeze hider ...   # Detector best response
+python -m anomaly.cli playtest  # serve docs/ on 127.0.0.1:8765 and save human cases to runs/playtests/
+python -m anomaly.cli playtests # summarize saved human cases (summary.csv)
 ```
 
 Configs: `default.yaml` = spec v0.2 benchmark (30 dots). `easy.yaml` = easy curriculum stage (5 dots, 1 guess, pull + track
 tools, binomial archetypes). `nav_t1.yaml` = 30 dots with the Hider nav hint. `mobile.yaml` = the web game: easy tools on a
 10×18 portrait map, crowd sizes 3–11 (`world.n_dots_choices`, see `env/crowd.py`), guesses = ceil(30% of dots), and
-`obs.visit_stats` (2 extra public slot_summary columns). `portrait_mix.yaml` (15×27) is kept only as the record of a stopped run.
+`obs.visit_stats` (2 extra public slot_summary columns). `portrait_mix.yaml` (15×27) is kept only as the record of a stopped run. `mobile_plaza.yaml` = mobile + `detector.last_miss_ends`
+(the web game's rule: a wrong last guess ends the case as OUT_OF_GUESSES, Hider wins); used to train the web AI Detector.
+Human playtest logs (`runs/playtests/`) are observation only: never train on them or report them as benchmark results.
 Rule changes go in new config files.
 
 ## 3. Hard rules (from the spec — do not relax)
